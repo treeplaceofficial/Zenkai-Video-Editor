@@ -34,12 +34,16 @@ class MainActivity : ComponentActivity() {
                 val uiState by viewModel.uiState.collectAsState()
                 val previewState by viewModel.previewState.collectAsState()
 
-                val importLauncher = rememberLauncherForActivityResult(
+                val videoImportLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenMultipleDocuments(),
                 ) { uris ->
-                    if (uris.isNotEmpty()) {
-                        viewModel.importMediaUris(uris)
-                    }
+                    if (uris.isNotEmpty()) viewModel.importMediaUris(uris)
+                }
+
+                val audioImportLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenMultipleDocuments(),
+                ) { uris ->
+                    if (uris.isNotEmpty()) viewModel.importMediaUris(uris)
                 }
 
                 val activeProject = uiState.activeProject
@@ -60,25 +64,34 @@ class MainActivity : ComponentActivity() {
                         previewState = previewState,
                         player = viewModel.previewEngine.player,
                         onBack = viewModel::closeActiveProject,
-                        onImportClick = {
-                            importLauncher.launch(arrayOf("video/*", "audio/*", "image/*"))
+                        onImportVideoClick = {
+                            videoImportLauncher.launch(arrayOf("video/*", "image/*"))
                         },
-                        onAddTextOverlay = { text, durationMs ->
-                            viewModel.addTextOverlayAtPlayhead(text, durationMs)
+                        onImportAudioClick = {
+                            audioImportLauncher.launch(arrayOf("audio/*"))
+                        },
+                        onAddTextOverlay = { text, durationMs, colorArgb ->
+                            viewModel.addTextOverlayAtPlayhead(text, durationMs, colorArgb)
                         },
                         onTogglePlayPause = viewModel.previewEngine::togglePlayPause,
                         onSeek = viewModel.previewEngine::seekToTimelineMs,
                         onSelectClip = viewModel::selectClip,
+                        onSelectPlayheadClip = viewModel::selectClipAtPlayhead,
                         onSplitClip = viewModel::splitSelectedClipAtPlayhead,
-                        onTrimStart = { delta -> viewModel.trimSelectedClip(deltaStartMs = delta) },
-                        onTrimEnd = { delta -> viewModel.trimSelectedClip(deltaEndMs = delta) },
+                        onDuplicateClip = viewModel::duplicateSelectedClip,
+                        onTrimClipStart = { clipId, deltaMs ->
+                            viewModel.trimClip(clipId, deltaStartMs = deltaMs)
+                        },
+                        onTrimClipEnd = { clipId, deltaMs ->
+                            viewModel.trimClip(clipId, deltaEndMs = deltaMs)
+                        },
                         onSetClipSpeed = viewModel::setSelectedClipSpeed,
+                        onSetClipVolume = viewModel::setSelectedClipVolume,
                         onSetClipTransform = viewModel::setSelectedClipTransform,
                         onSetClipColorGrade = viewModel::setSelectedClipColorGrade,
-                        onToggleMuteClip = viewModel::toggleMuteSelectedClip,
+                        onSetAspectRatio = viewModel::setAspectRatio,
                         onDeleteClip = viewModel::deleteSelectedClip,
                         onAddMarker = viewModel::addMarkerAtPlayhead,
-                        onAddTrack = viewModel::addTrack,
                         onUndo = viewModel::undo,
                         onRedo = viewModel::redo,
                         onQualityModeChange = viewModel::setPreviewQuality,

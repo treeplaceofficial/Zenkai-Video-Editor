@@ -73,14 +73,21 @@ data class Transform2D(
     val scaleX: Float = 1f,
     val scaleY: Float = 1f,
     val rotationDegrees: Float = 0f,
+    val flipHorizontal: Boolean = false,
+    val flipVertical: Boolean = false,
     val opacity: Float = 1f,
 ) {
+    val effectiveScaleX: Float get() = if (flipHorizontal) -scaleX else scaleX
+    val effectiveScaleY: Float get() = if (flipVertical) -scaleY else scaleY
+
     val isIdentity: Boolean
         get() = positionX == 0f &&
             positionY == 0f &&
             scaleX == 1f &&
             scaleY == 1f &&
             rotationDegrees == 0f &&
+            !flipHorizontal &&
+            !flipVertical &&
             opacity == 1f
 }
 

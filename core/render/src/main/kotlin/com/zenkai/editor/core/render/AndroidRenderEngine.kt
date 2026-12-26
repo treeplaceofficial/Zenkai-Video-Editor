@@ -279,10 +279,10 @@ class AndroidRenderEngine(private val context: Context) {
         // 1. Resolution target
         effects += Presentation.createForHeight(config.resolution.height)
 
-        // 2. 2D Transform (scale & rotation)
+        // 2. 2D Transform (scale, flip H/V, rotation)
         if (!clip.transform.isIdentity) {
             effects += ScaleAndRotateTransformation.Builder()
-                .setScale(clip.transform.scaleX, clip.transform.scaleY)
+                .setScale(clip.transform.effectiveScaleX, clip.transform.effectiveScaleY)
                 .setRotationDegrees(clip.transform.rotationDegrees)
                 .build()
         }

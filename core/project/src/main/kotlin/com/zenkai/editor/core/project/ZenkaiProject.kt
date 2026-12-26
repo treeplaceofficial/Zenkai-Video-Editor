@@ -9,12 +9,21 @@ import kotlinx.serialization.json.Json
 import java.util.UUID
 
 @Serializable
+enum class AspectRatioPreset(val label: String, val ratio: Float, val width: Int, val height: Int) {
+    RATIO_16_9("16:9", 16f / 9f, 1920, 1080),
+    RATIO_9_16("9:16", 9f / 16f, 1080, 1920),
+    RATIO_1_1("1:1", 1f, 1080, 1080),
+    RATIO_4_5("4:5", 4f / 5f, 1080, 1350),
+}
+
+@Serializable
 data class ProjectSettings(
     val width: Int = 1920,
     val height: Int = 1080,
     val frameRate: Double = 30.0,
     val audioSampleRateHz: Int = 48_000,
     val audioChannels: Int = 2,
+    val aspectRatio: AspectRatioPreset = AspectRatioPreset.RATIO_16_9,
 )
 
 @Serializable

@@ -107,10 +107,18 @@ class TimelineEngineTest {
         timeline = TimelineEngine.setClipTransform(
             timeline,
             "c1",
-            Transform2D(scaleX = 1.5f, scaleY = 1.5f, rotationDegrees = 90f),
+            Transform2D(scaleX = 1.5f, scaleY = 1.5f, rotationDegrees = 90f, flipHorizontal = true),
         )
         val (_, updatedC1) = timeline.findClip("c1")!!
         assertEquals(ColorPreset.CINEMA, updatedC1.colorGrade.preset)
         assertEquals(90f, updatedC1.transform.rotationDegrees, 0.001f)
+        assertEquals(-1.5f, updatedC1.transform.effectiveScaleX, 0.001f)
+
+        val duplicated = TimelineEngine.duplicateClip(timeline, "c1", newClipId = "c1-copy")
+        val vClips = duplicated.tracks.first().clips
+        assertEquals(3, vClips.size)
+        assertEquals("c1-copy", vClips[1].id)
+        assertEquals(5_000L, vClips[1].timelineStartMs)
+        assertEquals(10_000L, vClips[2].timelineStartMs)
     }
 }

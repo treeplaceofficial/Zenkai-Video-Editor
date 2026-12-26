@@ -221,6 +221,34 @@ object TimelineEngine {
         }
     }
 
+    /**
+     * Clones a clip immediately after itself on the same track, rippling subsequent clips forward.
+     */
+    fun duplicateClip(
+        timeline: Timeline,
+        clipId: String,
+        newClipId: String = UUID.randomUUID().toString(),
+    ): Timeline {
+        val (track, clip) = timeline.findClip(clipId)
+            ?: throw IllegalArgumentException("Clip not found: $clipId")
+        require(!track.isLocked) { "Track is locked: ${track.id}" }
+
+        val insertAt = clip.timelineEndMs
+        val shiftMs = clip.timelineDurationMs
+        val clone = clip.copy(id = newClipId, timelineStartMs = insertAt)
+
+        return updateTrack(timeline, track.id) { current ->
+            val shifted = current.clips.map { c ->
+                if (c.timelineStartMs >= insertAt) {
+                    c.copy(timelineStartMs = c.timelineStartMs + shiftMs)
+                } else {
+                    c
+                }
+            }
+            current.copy(clips = (shifted + clone).sortedBy { it.timelineStartMs })
+        }
+    }
+
     fun setClipVolume(timeline: Timeline, clipId: String, volume: Float, isMuted: Boolean = false): Timeline {
         val (track, _) = timeline.findClip(clipId)
             ?: throw IllegalArgumentException("Clip not found: $clipId")

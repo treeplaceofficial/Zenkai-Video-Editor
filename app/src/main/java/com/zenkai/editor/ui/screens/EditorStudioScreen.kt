@@ -1,7 +1,5 @@
 package com.zenkai.editor.ui.screens
 
-import android.graphics.Bitmap
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,25 +19,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.BookmarkAdd
-import androidx.compose.material.icons.filled.ColorLens
-import androidx.compose.material.icons.filled.ContentCut
-import androidx.compose.material.icons.filled.CropRotate
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FileUpload
-import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.Title
-import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -51,8 +40,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -70,9 +57,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -83,18 +69,19 @@ import androidx.media3.ui.PlayerView
 import com.zenkai.editor.EditorUiState
 import com.zenkai.editor.core.preview.PreviewQualityMode
 import com.zenkai.editor.core.preview.PreviewState
+import com.zenkai.editor.core.project.AspectRatioPreset
 import com.zenkai.editor.core.project.ZenkaiProject
 import com.zenkai.editor.core.render.ExportConfig
 import com.zenkai.editor.core.render.ExportResolution
 import com.zenkai.editor.core.render.ExportStatus
 import com.zenkai.editor.core.render.ExportVideoCodec
 import com.zenkai.editor.core.timeline.ColorGrade
-import com.zenkai.editor.core.timeline.ColorPreset
-import com.zenkai.editor.core.timeline.TimelineClip
-import com.zenkai.editor.core.timeline.TimelineTrack
-import com.zenkai.editor.core.timeline.TrackType
 import com.zenkai.editor.core.timeline.Transform2D
 import com.zenkai.editor.formatTimecode
+import com.zenkai.editor.ui.components.StudioBottomDock
+import com.zenkai.editor.ui.components.StudioInlineInspector
+import com.zenkai.editor.ui.components.StudioInspectorTab
+import com.zenkai.editor.ui.components.StudioTimelineCanvas
 import com.zenkai.editor.ui.theme.ZenkaiAccent
 import com.zenkai.editor.ui.theme.ZenkaiBg
 import com.zenkai.editor.ui.theme.ZenkaiBorder
@@ -111,21 +98,24 @@ fun EditorStudioScreen(
     previewState: PreviewState,
     player: ExoPlayer,
     onBack: () -> Unit,
-    onImportClick: () -> Unit,
-    onAddTextOverlay: (String, Long) -> Unit,
+    onImportVideoClick: () -> Unit,
+    onImportAudioClick: () -> Unit,
+    onAddTextOverlay: (String, Long, Long) -> Unit,
     onTogglePlayPause: () -> Unit,
     onSeek: (Long) -> Unit,
     onSelectClip: (String?) -> Unit,
+    onSelectPlayheadClip: () -> Unit,
     onSplitClip: () -> Unit,
-    onTrimStart: (Long) -> Unit,
-    onTrimEnd: (Long) -> Unit,
+    onDuplicateClip: () -> Unit,
+    onTrimClipStart: (String, Long) -> Unit,
+    onTrimClipEnd: (String, Long) -> Unit,
     onSetClipSpeed: (Double) -> Unit,
+    onSetClipVolume: (Float, Boolean) -> Unit,
     onSetClipTransform: (Transform2D) -> Unit,
     onSetClipColorGrade: (ColorGrade) -> Unit,
-    onToggleMuteClip: () -> Unit,
+    onSetAspectRatio: (AspectRatioPreset) -> Unit,
     onDeleteClip: (Boolean) -> Unit,
     onAddMarker: () -> Unit,
-    onAddTrack: (TrackType) -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onQualityModeChange: (PreviewQualityMode) -> Unit,
@@ -135,10 +125,8 @@ fun EditorStudioScreen(
     onClearMessage: () -> Unit,
 ) {
     var showExportDialog by remember { mutableStateOf(false) }
-    var showAddTextDialog by remember { mutableStateOf(false) }
-    var showSpeedDialog by remember { mutableStateOf(false) }
-    var showColorDialog by remember { mutableStateOf(false) }
-    var showTransformDialog by remember { mutableStateOf(false) }
+    var activeInspector by remember { mutableStateOf(StudioInspectorTab.NONE) }
+    var dpPerSecond by remember { mutableFloatStateOf(52f) }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -152,6 +140,19 @@ fun EditorStudioScreen(
     val activeVideoClip = previewState.activeClipId?.let { project.timeline.findClip(it)?.second }
     val activeTextOverlays = project.timeline.activeTextClipsAt(previewState.positionMs)
 
+    LaunchedEffect(selectedClip?.id) {
+        if (selectedClip == null &&
+            activeInspector in setOf(
+                StudioInspectorTab.SPEED,
+                StudioInspectorTab.VOLUME,
+                StudioInspectorTab.ADJUST,
+                StudioInspectorTab.TRANSFORM,
+            )
+        ) {
+            activeInspector = StudioInspectorTab.NONE
+        }
+    }
+
     Scaffold(
         containerColor = ZenkaiBg,
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -164,35 +165,39 @@ fun EditorStudioScreen(
                     }
                 },
                 title = {
-                    Column {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Text(
                             text = project.name,
                             style = MaterialTheme.typography.titleSmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                         Text(
-                            text = "${project.settings.width}x${project.settings.height} • ${project.settings.frameRate.toInt()} fps",
+                            text = "${project.settings.aspectRatio.label} • ${project.settings.frameRate.toInt()}fps",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = Color(0xFFD4D4D8),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(ZenkaiSurfaceElevated)
+                                .clickable { activeInspector = StudioInspectorTab.RATIO }
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
                         )
                     }
                 },
                 actions = {
-                    IconButton(onClick = onUndo, enabled = uiState.canUndo) {
-                        Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo")
-                    }
-                    IconButton(onClick = onRedo, enabled = uiState.canRedo) {
-                        Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo")
-                    }
                     Button(
                         onClick = { showExportDialog = true },
                         colors = ButtonDefaults.buttonColors(containerColor = ZenkaiAccent),
-                        modifier = Modifier.padding(end = 8.dp),
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.padding(end = 10.dp).height(34.dp),
                     ) {
-                        Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Export")
+                        Text("Export", fontSize = 12.sp)
                     }
                 },
             )
@@ -203,301 +208,197 @@ fun EditorStudioScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            // 1. Live Preview Viewport with Transform & Text Overlays
+            // 1. Full-Bleed Preview Stage with Selected Aspect Ratio Canvas
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
+                    .weight(0.46f)
                     .background(Color.Black),
                 contentAlignment = Alignment.Center,
             ) {
+                val ratio = project.settings.aspectRatio.ratio
                 val transform = activeVideoClip?.transform ?: Transform2D()
-                AndroidView(
-                    factory = { ctx ->
-                        PlayerView(ctx).apply {
-                            useController = false
-                            this.player = player
-                        }
-                    },
-                    update = { it.player = player },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = transform.scaleX
-                            scaleY = transform.scaleY
-                            rotationZ = transform.rotationDegrees
-                            alpha = transform.opacity
-                        },
-                )
 
-                // Live Text Overlays at playhead
-                if (activeTextOverlays.isNotEmpty()) {
-                    Column(
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .aspectRatio(ratio, matchHeightConstraintsFirst = true)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Color(0xFF050506)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AndroidView(
+                        factory = { ctx ->
+                            PlayerView(ctx).apply {
+                                useController = false
+                                this.player = player
+                            }
+                        },
+                        update = { it.player = player },
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 16.dp, start = 16.dp, end = 16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        activeTextOverlays.forEach { tc ->
-                            val cfg = tc.textOverlay ?: return@forEach
-                            Text(
-                                text = cfg.text,
-                                color = Color(cfg.colorArgb.toInt()),
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Color(cfg.backgroundColorArgb.toInt()))
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                            )
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = transform.effectiveScaleX
+                                scaleY = transform.effectiveScaleY
+                                rotationZ = transform.rotationDegrees
+                                alpha = transform.opacity
+                            },
+                    )
+
+                    if (activeTextOverlays.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 14.dp, start = 12.dp, end = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            activeTextOverlays.forEach { tc ->
+                                val cfg = tc.textOverlay ?: return@forEach
+                                Text(
+                                    text = cfg.text,
+                                    color = Color(cfg.colorArgb.toInt()),
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(cfg.backgroundColorArgb.toInt()))
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
                         }
                     }
-                }
 
-                if (project.timeline.durationMs == 0L) {
-                    Text(
-                        text = "Import video, audio, or add text to start editing",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (project.timeline.durationMs == 0L) {
+                        Text(
+                            text = "Tap + Media to start editing",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
 
-            // 2. Transport & Preview Quality Bar
+            // 2. Compact VN / CapCut Transport Strip
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(44.dp)
                     .background(ZenkaiSurface)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .border(0.5.dp, ZenkaiBorder)
+                    .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onTogglePlayPause) {
-                        Icon(
-                            imageVector = if (previewState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = if (previewState.isPlaying) "Pause" else "Play",
-                            tint = Color.White,
-                        )
-                    }
-                    Text(
-                        text = "${formatTimecode(previewState.positionMs)} / ${formatTimecode(project.timeline.durationMs)}",
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    PreviewQualityMode.entries.forEach { mode ->
-                        val active = previewState.qualityMode == mode
-                        Text(
-                            text = mode.name,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (active) ZenkaiAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (active) Color(0xFF2C1717) else ZenkaiSurfaceElevated)
-                                .clickable { onQualityModeChange(mode) }
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
-                    }
-                }
-            }
-
-            // 3. Playhead Scrubber
-            if (project.timeline.durationMs > 0L) {
-                Slider(
-                    value = previewState.positionMs.toFloat().coerceIn(0f, project.timeline.durationMs.toFloat()),
-                    onValueChange = { onSeek(it.toLong()) },
-                    valueRange = 0f..project.timeline.durationMs.toFloat().coerceAtLeast(1f),
-                    colors = SliderDefaults.colors(
-                        thumbColor = ZenkaiAccent,
-                        activeTrackColor = ZenkaiAccent,
-                        inactiveTrackColor = ZenkaiBorder,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp),
+                Text(
+                    text = "${formatTimecode(previewState.positionMs)} / ${formatTimecode(project.timeline.durationMs)}",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    color = Color(0xFFE4E4E7),
                 )
-            }
 
-            // 4. Multi-track Timeline Canvas
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+                IconButton(onClick = onTogglePlayPause, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        imageVector = if (previewState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (previewState.isPlaying) "Pause" else "Play",
+                        tint = Color.White,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Text(
-                        text = "TIMELINE (${project.timeline.tracks.size} tracks • ${project.timeline.markers.size} markers)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(onClick = onAddMarker) {
-                            Icon(Icons.Default.BookmarkAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Marker")
-                        }
-                        TextButton(onClick = { onAddTrack(TrackType.AUDIO) }) {
-                            Icon(Icons.Default.Layers, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("+ Audio")
-                        }
+                    IconButton(onClick = onUndo, enabled = uiState.canUndo, modifier = Modifier.size(30.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo", modifier = Modifier.size(18.dp))
                     }
-                }
-
-                project.timeline.tracks.forEach { track ->
-                    TimelineTrackRow(
-                        track = track,
-                        selectedClipId = uiState.selectedClipId,
-                        thumbnails = uiState.clipThumbnails,
-                        onSelectClip = onSelectClip,
-                    )
-                }
-            }
-
-            // 5. Contextual Bottom Studio Toolbar
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(ZenkaiSurface)
-                    .border(1.dp, ZenkaiBorder)
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (selectedClip != null) {
-                    Row(
+                    IconButton(onClick = onRedo, enabled = uiState.canRedo, modifier = Modifier.size(30.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo", modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(
+                        onClick = { dpPerSecond = (dpPerSecond - 12f).coerceAtLeast(28f) },
+                        modifier = Modifier.size(28.dp),
+                    ) {
+                        Icon(Icons.Default.ZoomOut, contentDescription = "Zoom Out", modifier = Modifier.size(16.dp))
+                    }
+                    IconButton(
+                        onClick = { dpPerSecond = (dpPerSecond + 12f).coerceAtMost(110f) },
+                        modifier = Modifier.size(28.dp),
+                    ) {
+                        Icon(Icons.Default.ZoomIn, contentDescription = "Zoom In", modifier = Modifier.size(16.dp))
+                    }
+                    val nextQuality = when (previewState.qualityMode) {
+                        PreviewQualityMode.AUTO -> PreviewQualityMode.SMOOTH
+                        PreviewQualityMode.SMOOTH -> PreviewQualityMode.SHARP
+                        PreviewQualityMode.SHARP -> PreviewQualityMode.AUTO
+                    }
+                    Text(
+                        text = previewState.qualityMode.name,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ZenkaiAccent,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedButton(onClick = onSplitClip) {
-                            Icon(Icons.Default.ContentCut, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Split")
-                        }
-                        OutlinedButton(onClick = { onTrimStart(500L) }) {
-                            Text("In +0.5s")
-                        }
-                        OutlinedButton(onClick = { onTrimEnd(-500L) }) {
-                            Text("Out -0.5s")
-                        }
-                        if (!selectedClip.isTextClip) {
-                            OutlinedButton(onClick = { showSpeedDialog = true }) {
-                                Icon(Icons.Default.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("${selectedClip.speed}x")
-                            }
-                            OutlinedButton(onClick = { showColorDialog = true }) {
-                                Icon(Icons.Default.ColorLens, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Color")
-                            }
-                            OutlinedButton(onClick = { showTransformDialog = true }) {
-                                Icon(Icons.Default.CropRotate, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Transform")
-                            }
-                            OutlinedButton(onClick = onToggleMuteClip) {
-                                Icon(
-                                    imageVector = if (selectedClip.isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(if (selectedClip.isMuted) "Unmute" else "Mute")
-                            }
-                        }
-                        OutlinedButton(onClick = { onDeleteClip(true) }) {
-                            Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Ripple Del")
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Button(
-                        onClick = onImportClick,
-                        enabled = !uiState.isImporting,
-                        colors = ButtonDefaults.buttonColors(containerColor = ZenkaiAccent),
-                    ) {
-                        Icon(Icons.Default.VideoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (uiState.isImporting) "Importing..." else "+ Media")
-                    }
-                    OutlinedButton(onClick = { showAddTextDialog = true }) {
-                        Icon(Icons.Default.Title, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("+ Text")
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        text = selectedClip?.let { "${it.label} (${formatTimecode(it.timelineDurationMs)})" }
-                            ?: "Autosave ON",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color(0xFF2C1717))
+                            .clickable { onQualityModeChange(nextQuality) }
+                            .padding(horizontal = 5.dp, vertical = 2.dp),
                     )
                 }
             }
+
+            // 3. Multi-Track Center-Playhead Timeline Canvas (VN / CapCut / KineMaster)
+            StudioTimelineCanvas(
+                timeline = project.timeline,
+                positionMs = previewState.positionMs,
+                isPlaying = previewState.isPlaying,
+                selectedClipId = uiState.selectedClipId,
+                clipFilmstrips = uiState.clipFilmstrips,
+                dpPerSecond = dpPerSecond,
+                onSeek = onSeek,
+                onSelectClip = onSelectClip,
+                onTrimClipStart = onTrimClipStart,
+                onTrimClipEnd = onTrimClipEnd,
+                onAddVideoClick = onImportVideoClick,
+                onAddAudioClick = onImportAudioClick,
+                onAddTextClick = { activeInspector = StudioInspectorTab.ADD_TEXT },
+                modifier = Modifier.weight(0.54f),
+            )
+
+            // 4. Inline Docked Inspector (keeps preview visible above!)
+            StudioInlineInspector(
+                tab = activeInspector,
+                selectedClip = selectedClip,
+                currentAspectRatio = project.settings.aspectRatio,
+                onClose = { activeInspector = StudioInspectorTab.NONE },
+                onApplySpeed = onSetClipSpeed,
+                onApplyVolume = onSetClipVolume,
+                onApplyColorGrade = onSetClipColorGrade,
+                onApplyTransform = onSetClipTransform,
+                onAddText = onAddTextOverlay,
+                onSelectAspectRatio = onSetAspectRatio,
+            )
+
+            // 5. Contextual CapCut / VN Bottom Icon Dock
+            StudioBottomDock(
+                selectedClip = selectedClip,
+                activeInspector = activeInspector,
+                onDeselectClip = {
+                    activeInspector = StudioInspectorTab.NONE
+                    onSelectClip(null)
+                },
+                onSelectPlayheadClip = onSelectPlayheadClip,
+                onImportVideo = onImportVideoClick,
+                onImportAudio = onImportAudioClick,
+                onOpenInspector = { tab ->
+                    activeInspector = if (activeInspector == tab) StudioInspectorTab.NONE else tab
+                },
+                onSplit = onSplitClip,
+                onDuplicate = onDuplicateClip,
+                onDelete = { onDeleteClip(true) },
+                onAddMarker = onAddMarker,
+            )
         }
-    }
-
-    if (showAddTextDialog) {
-        AddTextOverlayDialog(
-            onDismiss = { showAddTextDialog = false },
-            onAdd = { text, durationMs ->
-                showAddTextDialog = false
-                onAddTextOverlay(text, durationMs)
-            },
-        )
-    }
-
-    if (showSpeedDialog && selectedClip != null) {
-        SpeedInspectorDialog(
-            currentSpeed = selectedClip.speed,
-            onDismiss = { showSpeedDialog = false },
-            onApply = { speed ->
-                showSpeedDialog = false
-                onSetClipSpeed(speed)
-            },
-        )
-    }
-
-    if (showColorDialog && selectedClip != null) {
-        ColorGradeDialog(
-            initialGrade = selectedClip.colorGrade,
-            onDismiss = { showColorDialog = false },
-            onApply = { grade ->
-                showColorDialog = false
-                onSetClipColorGrade(grade)
-            },
-        )
-    }
-
-    if (showTransformDialog && selectedClip != null) {
-        TransformInspectorDialog(
-            initial = selectedClip.transform,
-            onDismiss = { showTransformDialog = false },
-            onApply = { transform ->
-                showTransformDialog = false
-                onSetClipTransform(transform)
-            },
-        )
     }
 
     if (showExportDialog) {
@@ -515,292 +416,6 @@ fun EditorStudioScreen(
             onCancelExport = onCancelExport,
         )
     }
-}
-
-@Composable
-private fun TimelineTrackRow(
-    track: TimelineTrack,
-    selectedClipId: String?,
-    thumbnails: Map<String, Bitmap>,
-    onSelectClip: (String?) -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(ZenkaiSurface)
-            .border(1.dp, ZenkaiBorder, RoundedCornerShape(10.dp))
-            .padding(8.dp),
-    ) {
-        Text(
-            text = "${track.name} • ${track.type.name}",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(6.dp))
-        if (track.clips.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(ZenkaiSurfaceElevated),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "Empty track",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                track.clips.forEach { clip ->
-                    TimelineClipBlock(
-                        clip = clip,
-                        thumbnail = thumbnails[clip.id],
-                        isSelected = clip.id == selectedClipId,
-                        onClick = { onSelectClip(if (clip.id == selectedClipId) null else clip.id) },
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TimelineClipBlock(
-    clip: TimelineClip,
-    thumbnail: Bitmap?,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-) {
-    val widthDp = ((clip.timelineDurationMs / 1000f) * 28f).coerceIn(96f, 320f).dp
-    val borderColor = if (isSelected) ZenkaiAccent else ZenkaiBorder
-    val bgColor = when {
-        clip.isTextClip -> Color(0xFF1F2433)
-        isSelected -> Color(0xFF2C1717)
-        else -> ZenkaiSurfaceElevated
-    }
-
-    Box(
-        modifier = Modifier
-            .width(widthDp)
-            .height(58.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(bgColor)
-            .border(if (isSelected) 2.dp else 1.dp, borderColor, RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick),
-    ) {
-        if (thumbnail != null) {
-            Image(
-                bitmap = thumbnail.asImageBitmap(),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0x990B0B0C)),
-            )
-        }
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = clip.label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            val badges = buildList {
-                add(formatTimecode(clip.timelineDurationMs))
-                if (kotlin.math.abs(clip.speed - 1.0) > 0.01) add("${clip.speed}x")
-                if (clip.isMuted) add("MUTE")
-                if (!clip.colorGrade.isIdentity) add(clip.colorGrade.preset.name)
-            }.joinToString(" • ")
-            Text(
-                text = badges,
-                style = MaterialTheme.typography.labelSmall,
-                color = Color(0xFFD4D4D8),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-private fun AddTextOverlayDialog(
-    onDismiss: () -> Unit,
-    onAdd: (String, Long) -> Unit,
-) {
-    var text by remember { mutableStateOf("Zenkai Studio") }
-    var durationSec by remember { mutableFloatStateOf(3f) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = ZenkaiSurface,
-        title = { Text("Add Text Overlay") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    label = { Text("Title or subtitle") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text("Duration: ${durationSec.toInt()}s", style = MaterialTheme.typography.labelMedium)
-                Slider(
-                    value = durationSec,
-                    onValueChange = { durationSec = it },
-                    valueRange = 1f..15f,
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { if (text.isNotBlank()) onAdd(text, (durationSec * 1000f).toLong()) },
-                colors = ButtonDefaults.buttonColors(containerColor = ZenkaiAccent),
-            ) { Text("Add") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
-    )
-}
-
-@Composable
-private fun SpeedInspectorDialog(
-    currentSpeed: Double,
-    onDismiss: () -> Unit,
-    onApply: (Double) -> Unit,
-) {
-    val presets = listOf(0.5, 0.75, 1.0, 1.25, 1.5, 2.0)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = ZenkaiSurface,
-        title = { Text("Clip Speed") },
-        text = {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-            ) {
-                presets.forEach { sp ->
-                    FilterChip(
-                        selected = kotlin.math.abs(currentSpeed - sp) < 0.01,
-                        onClick = { onApply(sp) },
-                        label = { Text("${sp}x") },
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
-        },
-    )
-}
-
-@Composable
-private fun ColorGradeDialog(
-    initialGrade: ColorGrade,
-    onDismiss: () -> Unit,
-    onApply: (ColorGrade) -> Unit,
-) {
-    var preset by remember { mutableStateOf(initialGrade.preset) }
-    var brightness by remember { mutableFloatStateOf(initialGrade.brightness) }
-    var contrast by remember { mutableFloatStateOf(initialGrade.contrast) }
-    var saturation by remember { mutableFloatStateOf(initialGrade.saturation) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = ZenkaiSurface,
-        title = { Text("GPU Color Grade") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                ) {
-                    ColorPreset.entries.forEach { p ->
-                        FilterChip(
-                            selected = preset == p,
-                            onClick = { preset = p },
-                            label = { Text(p.name) },
-                        )
-                    }
-                }
-                Text("Brightness: ${(brightness * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
-                Slider(value = brightness, onValueChange = { brightness = it }, valueRange = -0.5f..0.5f)
-                Text("Contrast: ${(contrast * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
-                Slider(value = contrast, onValueChange = { contrast = it }, valueRange = -0.5f..0.5f)
-                Text("Saturation: ${(saturation * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
-                Slider(value = saturation, onValueChange = { saturation = it }, valueRange = -1f..1f)
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onApply(ColorGrade(preset, brightness, contrast, saturation)) },
-                colors = ButtonDefaults.buttonColors(containerColor = ZenkaiAccent),
-            ) { Text("Apply") }
-        },
-        dismissButton = {
-            TextButton(onClick = { onApply(ColorGrade()) }) { Text("Reset") }
-        },
-    )
-}
-
-@Composable
-private fun TransformInspectorDialog(
-    initial: Transform2D,
-    onDismiss: () -> Unit,
-    onApply: (Transform2D) -> Unit,
-) {
-    var scale by remember { mutableFloatStateOf(initial.scaleX) }
-    var rotation by remember { mutableFloatStateOf(initial.rotationDegrees) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = ZenkaiSurface,
-        title = { Text("2D Transform") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Scale: ${"%.2f".format(scale)}x", style = MaterialTheme.typography.labelMedium)
-                Slider(value = scale, onValueChange = { scale = it }, valueRange = 0.5f..2.5f)
-                Text("Rotation: ${rotation.toInt()}°", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(0f, 90f, 180f, 270f).forEach { deg ->
-                        FilterChip(
-                            selected = rotation == deg,
-                            onClick = { rotation = deg },
-                            label = { Text("${deg.toInt()}°") },
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    onApply(initial.copy(scaleX = scale, scaleY = scale, rotationDegrees = rotation))
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = ZenkaiAccent),
-            ) { Text("Apply") }
-        },
-        dismissButton = {
-            TextButton(onClick = { onApply(Transform2D()) }) { Text("Reset") }
-        },
-    )
 }
 
 @Composable

@@ -11,6 +11,7 @@ import com.zenkai.editor.core.media.MediaType
 import com.zenkai.editor.core.preview.PreviewQualityMode
 import com.zenkai.editor.core.preview.PreviewState
 import com.zenkai.editor.core.preview.TimelinePreviewEngine
+import com.zenkai.editor.core.project.AspectRatioPreset
 import com.zenkai.editor.core.project.MediaAsset
 import com.zenkai.editor.core.project.ProjectSettings
 import com.zenkai.editor.core.project.ZenkaiProject
@@ -44,7 +45,7 @@ data class EditorUiState(
     val projects: List<ProjectSummary> = emptyList(),
     val activeProject: ZenkaiProject? = null,
     val selectedClipId: String? = null,
-    val clipThumbnails: Map<String, Bitmap> = emptyMap(),
+    val clipFilmstrips: Map<String, List<Bitmap>> = emptyMap(),
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val deviceProfile: DeviceCapabilityProfile? = null,
@@ -142,14 +143,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     it.copy(
                         activeProject = null,
                         selectedClipId = null,
-                        clipThumbnails = emptyMap(),
+                        clipFilmstrips = emptyMap(),
                         projects = list,
                         exportStatus = ExportStatus.Idle,
                     )
                 }
             }
         } else {
-            _uiState.update { it.copy(activeProject = null, selectedClipId = null, clipThumbnails = emptyMap()) }
+            _uiState.update { it.copy(activeProject = null, selectedClipId = null, clipFilmstrips = emptyMap()) }
         }
     }
 
@@ -240,6 +241,42 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(selectedClipId = clipId) }
     }
 
+    fun selectClipAtPlayhead() {
+        val current = _uiState.value.activeProject ?: return
+        val pos = previewState.value.positionMs
+        val primary = current.timeline.tracks.firstOrNull { it.type == TrackType.VIDEO }
+        val clip = primary?.clips?.firstOrNull { pos in it.timelineStartMs..it.timelineEndMs }
+            ?: primary?.clips?.firstOrNull()
+        _uiState.update { it.copy(selectedClipId = clip?.id) }
+    }
+
+    fun setAspectRatio(aspectRatio: AspectRatioPreset) {
+        val current = _uiState.value.activeProject ?: return
+        val updated = current.copy(
+            settings = current.settings.copy(
+                width = aspectRatio.width,
+                height = aspectRatio.height,
+                aspectRatio = aspectRatio,
+            ),
+            updatedAtEpochMs = System.currentTimeMillis(),
+        )
+        commitEdit(updated, reloadPreview = false)
+        _uiState.update { it.copy(statusMessage = "Canvas ratio set to ${aspectRatio.label}") }
+    }
+
+    fun duplicateSelectedClip() {
+        val current = _uiState.value.activeProject ?: return
+        val clipId = _uiState.value.selectedClipId ?: return
+        runCatching {
+            TimelineEngine.duplicateClip(current.timeline, clipId)
+        }.onSuccess { updatedTimeline ->
+            val next = current.copy(timeline = updatedTimeline, updatedAtEpochMs = System.currentTimeMillis())
+            commitEdit(next, reloadPreview = true)
+            loadMissingThumbnails(next)
+            _uiState.update { it.copy(statusMessage = "Clip duplicated") }
+        }
+    }
+
     fun addTrack(type: TrackType) {
         val current = _uiState.value.activeProject ?: return
         val updated = current.copy(
@@ -297,9 +334,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun trimSelectedClip(deltaStartMs: Long = 0L, deltaEndMs: Long = 0L) {
+    fun trimClip(clipId: String, deltaStartMs: Long = 0L, deltaEndMs: Long = 0L) {
         val current = _uiState.value.activeProject ?: return
-        val clipId = _uiState.value.selectedClipId ?: return
         val (_, clip) = current.timeline.findClip(clipId) ?: return
         val maxDuration = if (clip.isTextClip) {
             60_000L
@@ -445,8 +481,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 activeProject = project,
                 projects = projects,
-                selectedClipId = project.timeline.tracks.firstOrNull()?.clips?.firstOrNull()?.id,
-                clipThumbnails = emptyMap(),
+                selectedClipId = null,
+                clipFilmstrips = emptyMap(),
                 canUndo = false,
                 canRedo = false,
                 exportStatus = ExportStatus.Idle,
@@ -456,7 +492,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun loadMissingThumbnails(project: ZenkaiProject) {
-        val existing = _uiState.value.clipThumbnails.keys
+        val existing = _uiState.value.clipFilmstrips.keys
         val videoClips = project.timeline.tracks
             .filter { it.type == TrackType.VIDEO }
             .flatMap { it.clips }
@@ -467,14 +503,25 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             for (clip in videoClips) {
                 val asset = project.findAsset(clip.assetId) ?: continue
                 if (asset.isMissing || !asset.info.hasVideo) continue
-                val bmp = MediaDecodeEngine.extractThumbnail(
-                    context = getApplication(),
-                    uri = Uri.parse(asset.info.uri),
-                    timeMs = clip.sourceStartMs,
+                val uri = Uri.parse(asset.info.uri)
+                val dur = (clip.sourceEndMs - clip.sourceStartMs).coerceAtLeast(1L)
+                val sampleTimes = listOf(
+                    clip.sourceStartMs,
+                    clip.sourceStartMs + dur / 2L,
+                    (clip.sourceEndMs - 100L).coerceAtLeast(clip.sourceStartMs),
                 )
-                if (bmp != null) {
+                val frames = sampleTimes.mapNotNull { t ->
+                    MediaDecodeEngine.extractThumbnail(
+                        context = getApplication(),
+                        uri = uri,
+                        timeMs = t,
+                        maxWidth = 160,
+                        maxHeight = 96,
+                    )
+                }
+                if (frames.isNotEmpty()) {
                     _uiState.update { state ->
-                        state.copy(clipThumbnails = state.clipThumbnails + (clip.id to bmp))
+                        state.copy(clipFilmstrips = state.clipFilmstrips + (clip.id to frames))
                     }
                 }
             }
