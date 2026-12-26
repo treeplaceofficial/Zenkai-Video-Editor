@@ -1,6 +1,7 @@
 package com.zenkai.editor
 
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -10,7 +11,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import com.zenkai.editor.integrations.zenkai.ZenkaiEcosystemHandoff
+import com.zenkai.editor.ui.components.StudioOrientationMode
 import com.zenkai.editor.ui.screens.EditorStudioScreen
 import com.zenkai.editor.ui.screens.ProjectsHubScreen
 import com.zenkai.editor.ui.theme.ZenkaiEditorTheme
@@ -33,6 +38,7 @@ class MainActivity : ComponentActivity() {
             ZenkaiEditorTheme {
                 val uiState by viewModel.uiState.collectAsState()
                 val previewState by viewModel.previewState.collectAsState()
+                var orientationMode by remember { mutableStateOf(StudioOrientationMode.AUTO) }
 
                 val videoImportLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenMultipleDocuments(),
@@ -48,6 +54,9 @@ class MainActivity : ComponentActivity() {
 
                 val activeProject = uiState.activeProject
                 if (activeProject == null) {
+                    if (requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
+                        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    }
                     ProjectsHubScreen(
                         uiState = uiState,
                         onCreateProject = { name, settings ->
@@ -63,7 +72,24 @@ class MainActivity : ComponentActivity() {
                         uiState = uiState,
                         previewState = previewState,
                         player = viewModel.previewEngine.player,
-                        onBack = viewModel::closeActiveProject,
+                        orientationMode = orientationMode,
+                        onToggleOrientation = {
+                            orientationMode = when (orientationMode) {
+                                StudioOrientationMode.AUTO -> StudioOrientationMode.LANDSCAPE
+                                StudioOrientationMode.LANDSCAPE -> StudioOrientationMode.PORTRAIT
+                                StudioOrientationMode.PORTRAIT -> StudioOrientationMode.AUTO
+                            }
+                            requestedOrientation = when (orientationMode) {
+                                StudioOrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                                StudioOrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                StudioOrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                            }
+                        },
+                        onBack = {
+                            orientationMode = StudioOrientationMode.AUTO
+                            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                            viewModel.closeActiveProject()
+                        },
                         onImportVideoClick = {
                             videoImportLauncher.launch(arrayOf("video/*", "image/*"))
                         },

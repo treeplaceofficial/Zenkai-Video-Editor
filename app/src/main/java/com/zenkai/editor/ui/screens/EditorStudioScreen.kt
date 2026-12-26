@@ -1,5 +1,6 @@
 package com.zenkai.editor.ui.screens
 
+import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.AlertDialog
@@ -58,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,9 +81,11 @@ import com.zenkai.editor.core.render.ExportVideoCodec
 import com.zenkai.editor.core.timeline.ColorGrade
 import com.zenkai.editor.core.timeline.Transform2D
 import com.zenkai.editor.formatTimecode
+import com.zenkai.editor.ui.components.KineMasterLandscapeStudio
 import com.zenkai.editor.ui.components.StudioBottomDock
 import com.zenkai.editor.ui.components.StudioInlineInspector
 import com.zenkai.editor.ui.components.StudioInspectorTab
+import com.zenkai.editor.ui.components.StudioOrientationMode
 import com.zenkai.editor.ui.components.StudioTimelineCanvas
 import com.zenkai.editor.ui.theme.ZenkaiAccent
 import com.zenkai.editor.ui.theme.ZenkaiBg
@@ -97,6 +102,8 @@ fun EditorStudioScreen(
     uiState: EditorUiState,
     previewState: PreviewState,
     player: ExoPlayer,
+    orientationMode: StudioOrientationMode,
+    onToggleOrientation: () -> Unit,
     onBack: () -> Unit,
     onImportVideoClick: () -> Unit,
     onImportAudioClick: () -> Unit,
@@ -127,7 +134,9 @@ fun EditorStudioScreen(
     var showExportDialog by remember { mutableStateOf(false) }
     var activeInspector by remember { mutableStateOf(StudioInspectorTab.NONE) }
     var dpPerSecond by remember { mutableFloatStateOf(52f) }
+    var isTimelineExpanded by remember { mutableStateOf(false) }
 
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(uiState.statusMessage) {
@@ -153,6 +162,56 @@ fun EditorStudioScreen(
         }
     }
 
+    if (isLandscape) {
+        Scaffold(
+            containerColor = ZenkaiBg,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+        ) { padding ->
+            KineMasterLandscapeStudio(
+                project = project,
+                uiState = uiState,
+                previewState = previewState,
+                player = player,
+                selectedClip = selectedClip,
+                activeVideoClip = activeVideoClip,
+                activeTextOverlays = activeTextOverlays,
+                activeInspector = activeInspector,
+                dpPerSecond = dpPerSecond,
+                isTimelineExpanded = isTimelineExpanded,
+                orientationMode = orientationMode,
+                onBack = onBack,
+                onToggleOrientation = onToggleOrientation,
+                onToggleExpandTimeline = { isTimelineExpanded = !isTimelineExpanded },
+                onZoomIn = { dpPerSecond = (dpPerSecond + 12f).coerceAtMost(110f) },
+                onZoomOut = { dpPerSecond = (dpPerSecond - 12f).coerceAtLeast(28f) },
+                onUndo = onUndo,
+                onRedo = onRedo,
+                onAddMarker = onAddMarker,
+                onExportClick = { showExportDialog = true },
+                onImportVideoClick = onImportVideoClick,
+                onImportAudioClick = onImportAudioClick,
+                onTogglePlayPause = onTogglePlayPause,
+                onSeek = onSeek,
+                onSelectClip = onSelectClip,
+                onSplitClip = onSplitClip,
+                onDuplicateClip = onDuplicateClip,
+                onDeleteClip = { onDeleteClip(true) },
+                onTrimClipStart = onTrimClipStart,
+                onTrimClipEnd = onTrimClipEnd,
+                onOpenInspector = { tab ->
+                    activeInspector = if (activeInspector == tab) StudioInspectorTab.NONE else tab
+                },
+                onApplySpeed = onSetClipSpeed,
+                onApplyVolume = onSetClipVolume,
+                onApplyColorGrade = onSetClipColorGrade,
+                onApplyTransform = onSetClipTransform,
+                onAddText = onAddTextOverlay,
+                onSelectAspectRatio = onSetAspectRatio,
+                onQualityModeChange = onQualityModeChange,
+                modifier = Modifier.padding(padding),
+            )
+        }
+    } else {
     Scaffold(
         containerColor = ZenkaiBg,
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -189,6 +248,13 @@ fun EditorStudioScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = onToggleOrientation) {
+                        Icon(
+                            imageVector = Icons.Default.ScreenRotation,
+                            contentDescription = "Rotate Studio (${orientationMode.shortLabel})",
+                            tint = Color(0xFFD4D4D8),
+                        )
+                    }
                     Button(
                         onClick = { showExportDialog = true },
                         colors = ButtonDefaults.buttonColors(containerColor = ZenkaiAccent),
@@ -399,6 +465,7 @@ fun EditorStudioScreen(
                 onAddMarker = onAddMarker,
             )
         }
+    }
     }
 
     if (showExportDialog) {
