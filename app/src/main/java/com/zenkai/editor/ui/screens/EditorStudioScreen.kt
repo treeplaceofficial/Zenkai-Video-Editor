@@ -2,8 +2,8 @@ package com.zenkai.editor.ui.screens
 
 import android.content.res.Configuration
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -25,36 +24,27 @@ import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.UnfoldLess
 import androidx.compose.material.icons.filled.UnfoldMore
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -64,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -88,7 +79,11 @@ import com.zenkai.editor.ui.components.StudioOrientationMode
 import com.zenkai.editor.ui.components.StudioTimelineCanvas
 import com.zenkai.editor.ui.components.ZenkaiProExportDialog
 import com.zenkai.editor.ui.components.ZenkaiProjectSettingsDialog
+import com.zenkai.editor.ui.components.formatTimecodeCentis
+import com.zenkai.editor.ui.theme.ZenkaiAccent
 import com.zenkai.editor.ui.theme.ZenkaiBg
+import com.zenkai.editor.ui.theme.ZenkaiBorder
+import com.zenkai.editor.ui.theme.ZenkaiSurface
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -101,6 +96,10 @@ fun EditorStudioScreen(
     onToggleOrientation: () -> Unit,
     onSelectOrientation: (StudioOrientationMode) -> Unit,
     onUpdateProjectSettings: (ProjectSettings) -> Unit,
+    onSetActiveInspector: (StudioInspectorTab) -> Unit,
+    onSetTimelineZoom: (Float) -> Unit,
+    onToggleTimelineExpanded: () -> Unit,
+    onToggleFullscreenPreview: () -> Unit,
     onBack: () -> Unit,
     onImportVideoClick: () -> Unit,
     onImportAudioClick: () -> Unit,
@@ -130,9 +129,6 @@ fun EditorStudioScreen(
 ) {
     var showExportDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
-    var activeInspector by remember { mutableStateOf(StudioInspectorTab.NONE) }
-    var dpPerSecond by remember { mutableFloatStateOf(52f) }
-    var isTimelineExpanded by remember { mutableStateOf(false) }
 
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val snackbarHostState = remember { SnackbarHostState() }
@@ -147,17 +143,59 @@ fun EditorStudioScreen(
     val activeVideoClip = previewState.activeClipId?.let { project.timeline.findClip(it)?.second }
     val activeTextOverlays = project.timeline.activeTextClipsAt(previewState.positionMs)
 
-    LaunchedEffect(selectedClip?.id) {
-        if (selectedClip == null &&
-            activeInspector in setOf(
-                StudioInspectorTab.SPEED,
-                StudioInspectorTab.VOLUME,
-                StudioInspectorTab.ADJUST,
-                StudioInspectorTab.TRANSFORM,
-            )
+    // Fullscreen Preview Overlay
+    if (uiState.isFullscreenPreview) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black),
+            contentAlignment = Alignment.Center,
         ) {
-            activeInspector = StudioInspectorTab.NONE
+            val transform = activeVideoClip?.transform ?: Transform2D()
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        useController = false
+                        this.player = player
+                    }
+                },
+                update = { it.player = player },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = transform.effectiveScaleX
+                        scaleY = transform.effectiveScaleY
+                        rotationZ = transform.rotationDegrees
+                        alpha = transform.opacity
+                    },
+            )
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(Color(0xAA0A0A0C))
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "${formatTimecodeCentis(previewState.positionMs)} / ${formatTimecodeCentis(project.timeline.durationMs)}",
+                    style = TextStyle(fontSize = 13.sp, fontFeatureSettings = "tnum", color = Color.White),
+                )
+                IconButton(onClick = onTogglePlayPause, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        imageVector = if (previewState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = "Play/Pause",
+                        tint = Color.White,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+                IconButton(onClick = onToggleFullscreenPreview, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Default.FullscreenExit, contentDescription = "Exit Fullscreen", tint = Color.White)
+                }
+            }
         }
+        return
     }
 
     if (isLandscape) {
@@ -173,44 +211,38 @@ fun EditorStudioScreen(
                 selectedClip = selectedClip,
                 activeVideoClip = activeVideoClip,
                 activeTextOverlays = activeTextOverlays,
-                activeInspector = activeInspector,
-                dpPerSecond = dpPerSecond,
-                isTimelineExpanded = isTimelineExpanded,
-                orientationMode = orientationMode,
+                activeInspector = uiState.activeInspector,
+                dpPerSecond = uiState.timelineDpPerSecond,
+                isTimelineExpanded = uiState.isTimelineExpanded,
                 onBack = onBack,
                 onOpenSettings = { showSettingsDialog = true },
-                onToggleOrientation = onToggleOrientation,
-                onToggleExpandTimeline = { isTimelineExpanded = !isTimelineExpanded },
-                onZoomChange = { dpPerSecond = it },
+                onToggleExpandTimeline = onToggleTimelineExpanded,
+                onZoomChange = onSetTimelineZoom,
                 onUndo = onUndo,
                 onRedo = onRedo,
-                onAddMarker = onAddMarker,
                 onExportClick = { showExportDialog = true },
                 onImportVideoClick = onImportVideoClick,
                 onImportAudioClick = onImportAudioClick,
+                onSelectPlayheadClip = onSelectPlayheadClip,
                 onTogglePlayPause = onTogglePlayPause,
                 onSeek = onSeek,
                 onSelectClip = onSelectClip,
                 onSplitClip = onSplitClip,
-                onDuplicateClip = onDuplicateClip,
                 onDeleteClip = { onDeleteClip(true) },
                 onTrimClipStart = onTrimClipStart,
                 onTrimClipEnd = onTrimClipEnd,
-                onOpenInspector = { tab ->
-                    activeInspector = if (activeInspector == tab) StudioInspectorTab.NONE else tab
-                },
+                onOpenInspector = onSetActiveInspector,
                 onApplySpeed = onSetClipSpeed,
                 onApplyVolume = onSetClipVolume,
                 onApplyColorGrade = onSetClipColorGrade,
                 onApplyTransform = onSetClipTransform,
                 onAddText = onAddTextOverlay,
                 onSelectAspectRatio = onSetAspectRatio,
-                onQualityModeChange = onQualityModeChange,
                 modifier = Modifier.padding(padding),
             )
         }
     } else {
-        val previewWeight = if (isTimelineExpanded) 0.28f else 0.48f
+        val previewWeight = if (uiState.isTimelineExpanded) 0.24f else 0.44f
         val timelineWeight = 1f - previewWeight
 
         Scaffold(
@@ -220,44 +252,46 @@ fun EditorStudioScreen(
                 CenterAlignedTopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = ZenkaiBg),
                     navigationIcon = {
-                        IconButton(onClick = onBack) {
+                        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                         }
                     },
                     title = {
                         Text(
-                            text = project.settings.aspectRatio.label,
+                            text = "${project.settings.aspectRatio.label} · ${project.settings.frameRate.toInt()}fps",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable { activeInspector = StudioInspectorTab.RATIO }
-                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                                .clickable { onSetActiveInspector(StudioInspectorTab.RATIO) }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
                         )
                     },
                     actions = {
-                        IconButton(onClick = { showSettingsDialog = true }) {
+                        IconButton(onClick = { showSettingsDialog = true }, modifier = Modifier.size(48.dp)) {
                             Icon(
-                                imageVector = androidx.compose.material.icons.Icons.Default.Settings,
-                                contentDescription = "Studio Settings",
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = "Project Settings",
                                 tint = Color(0xFFD4D4D8),
                             )
                         }
                         Box(
                             modifier = Modifier
-                                .padding(end = 12.dp)
-                                .size(34.dp)
+                                .padding(end = 10.dp)
+                                .height(36.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFFE53935))
-                                .clickable { showExportDialog = true },
+                                .background(ZenkaiAccent)
+                                .clickable { showExportDialog = true }
+                                .padding(horizontal = 12.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.FileUpload,
-                                contentDescription = "Export",
-                                tint = Color.White,
-                                modifier = Modifier.size(19.dp),
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(Icons.Default.FileUpload, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                Text("Export", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     },
                 )
@@ -268,7 +302,7 @@ fun EditorStudioScreen(
                     .fillMaxSize()
                     .padding(padding),
             ) {
-                // 1. Clean Portrait Preview Stage with Corner Rotate-to-Landscape Button
+                // 1. Pure Preview Area (~40%) + Bottom-Right Fullscreen Button
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -337,104 +371,104 @@ fun EditorStudioScreen(
                         }
                     }
 
-                    // Bottom-right quick switch to Landscape KineMaster mode
                     IconButton(
-                        onClick = onToggleOrientation,
+                        onClick = onToggleFullscreenPreview,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(8.dp)
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0x880B0B0C)),
+                            .padding(6.dp)
+                            .size(48.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Default.Fullscreen,
-                            contentDescription = "Switch to Landscape Studio",
+                            contentDescription = "Fullscreen Preview",
                             tint = Color.White,
-                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
 
-                // 2. Clean Transport Bar (Expand left, |< ▶ >| center, Undo/Redo right)
+                // 2. Control Bar (48dp touch targets): Timecode left, Prev/Play/Next center, Undo/Redo/Expand right
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(44.dp)
-                        .background(ZenkaiBg)
+                        .height(48.dp)
+                        .background(ZenkaiSurface)
+                        .border(0.5.dp, ZenkaiBorder)
                         .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    IconButton(
-                        onClick = { isTimelineExpanded = !isTimelineExpanded },
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (isTimelineExpanded) Icons.Default.UnfoldLess else Icons.Default.UnfoldMore,
-                            contentDescription = "Expand Timeline",
-                            tint = Color(0xFFD4D4D8),
-                        )
-                    }
+                    Text(
+                        text = "${formatTimecodeCentis(previewState.positionMs)} / ${formatTimecodeCentis(project.timeline.durationMs)}",
+                        style = TextStyle(
+                            fontSize = 11.sp,
+                            fontFeatureSettings = "tnum",
+                            color = Color(0xFFE4E4E7),
+                        ),
+                    )
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        IconButton(onClick = { onSeek(0L) }, modifier = Modifier.size(34.dp)) {
-                            Icon(Icons.Default.SkipPrevious, contentDescription = "Start", tint = Color(0xFFD4D4D8))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { onSeek(0L) }, modifier = Modifier.size(44.dp)) {
+                            Icon(Icons.Default.SkipPrevious, contentDescription = "Prev", tint = Color(0xFFD4D4D8))
                         }
-                        IconButton(onClick = onTogglePlayPause, modifier = Modifier.size(38.dp)) {
+                        IconButton(onClick = onTogglePlayPause, modifier = Modifier.size(48.dp)) {
                             Icon(
                                 imageVector = if (previewState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                                 contentDescription = if (previewState.isPlaying) "Pause" else "Play",
                                 tint = Color.White,
-                                modifier = Modifier.size(28.dp),
+                                modifier = Modifier.size(26.dp),
                             )
                         }
                         IconButton(
                             onClick = { onSeek(project.timeline.durationMs) },
-                            modifier = Modifier.size(34.dp),
+                            modifier = Modifier.size(44.dp),
                         ) {
-                            Icon(Icons.Default.SkipNext, contentDescription = "End", tint = Color(0xFFD4D4D8))
+                            Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = Color(0xFFD4D4D8))
                         }
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onUndo, enabled = uiState.canUndo, modifier = Modifier.size(34.dp)) {
-                            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo", modifier = Modifier.size(20.dp))
+                        IconButton(onClick = onUndo, enabled = uiState.canUndo, modifier = Modifier.size(40.dp)) {
+                            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo", modifier = Modifier.size(19.dp))
                         }
-                        IconButton(onClick = onRedo, enabled = uiState.canRedo, modifier = Modifier.size(34.dp)) {
-                            Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo", modifier = Modifier.size(20.dp))
+                        IconButton(onClick = onRedo, enabled = uiState.canRedo, modifier = Modifier.size(40.dp)) {
+                            Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo", modifier = Modifier.size(19.dp))
+                        }
+                        IconButton(onClick = onToggleTimelineExpanded, modifier = Modifier.size(40.dp)) {
+                            Icon(
+                                imageVector = if (uiState.isTimelineExpanded) Icons.Default.UnfoldLess else Icons.Default.UnfoldMore,
+                                contentDescription = "Expand Timeline",
+                                tint = Color(0xFFD4D4D8),
+                                modifier = Modifier.size(19.dp),
+                            )
                         }
                     }
                 }
 
-                // 3. Multi-Track Center-Playhead Timeline Canvas (Pinch-to-Zoom enabled!)
+                // 3. Timeline Area (~34%)
                 StudioTimelineCanvas(
                     timeline = project.timeline,
                     positionMs = previewState.positionMs,
                     isPlaying = previewState.isPlaying,
                     selectedClipId = uiState.selectedClipId,
                     clipFilmstrips = uiState.clipFilmstrips,
-                    dpPerSecond = dpPerSecond,
-                    onZoomChange = { dpPerSecond = it },
+                    dpPerSecond = uiState.timelineDpPerSecond,
+                    onZoomChange = onSetTimelineZoom,
                     onSeek = onSeek,
                     onSelectClip = onSelectClip,
                     onTrimClipStart = onTrimClipStart,
                     onTrimClipEnd = onTrimClipEnd,
                     onAddVideoClick = onImportVideoClick,
                     onAddAudioClick = onImportAudioClick,
-                    onAddTextClick = { activeInspector = StudioInspectorTab.ADD_TEXT },
+                    onAddTextClick = { onSetActiveInspector(StudioInspectorTab.ADD_TEXT) },
                     modifier = Modifier.weight(timelineWeight),
                 )
 
-                // 4. Inline Docked Inspector (keeps preview visible above!)
+                // 4. Contextual Bottom Sheet Inspector
                 StudioInlineInspector(
-                    tab = activeInspector,
+                    tab = uiState.activeInspector,
                     selectedClip = selectedClip,
                     currentAspectRatio = project.settings.aspectRatio,
-                    onClose = { activeInspector = StudioInspectorTab.NONE },
+                    onClose = { onSetActiveInspector(StudioInspectorTab.NONE) },
                     onApplySpeed = onSetClipSpeed,
                     onApplyVolume = onSetClipVolume,
                     onApplyColorGrade = onSetClipColorGrade,
@@ -443,24 +477,18 @@ fun EditorStudioScreen(
                     onSelectAspectRatio = onSetAspectRatio,
                 )
 
-                // 5. Contextual Bottom Icon Dock
+                // 5. Strictly Single-Row Contextual Bottom Toolbar
                 StudioBottomDock(
                     selectedClip = selectedClip,
-                    activeInspector = activeInspector,
-                    onDeselectClip = {
-                        activeInspector = StudioInspectorTab.NONE
-                        onSelectClip(null)
-                    },
+                    activeInspector = uiState.activeInspector,
+                    onDeselectClip = { onSelectClip(null) },
                     onSelectPlayheadClip = onSelectPlayheadClip,
                     onImportVideo = onImportVideoClick,
                     onImportAudio = onImportAudioClick,
-                    onOpenInspector = { tab ->
-                        activeInspector = if (activeInspector == tab) StudioInspectorTab.NONE else tab
-                    },
+                    onOpenInspector = onSetActiveInspector,
                     onSplit = onSplitClip,
                     onDuplicate = onDuplicateClip,
                     onDelete = { onDeleteClip(true) },
-                    onAddMarker = onAddMarker,
                 )
             }
         }

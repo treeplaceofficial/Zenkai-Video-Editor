@@ -11,31 +11,32 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AspectRatio
-import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.CropRotate
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Flip
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Title
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -60,6 +61,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -79,13 +82,15 @@ enum class StudioInspectorTab {
     VOLUME,
     ADJUST,
     TRANSFORM,
+    BLUR_MASK,
     ADD_TEXT,
     RATIO,
 }
 
 /**
- * CapCut / VN-style bottom icon dock.
- * Switches contextually between the Main Dock and Clip Edit Dock when a clip is selected.
+ * Strictly single-row Contextual Bottom Toolbar (64-72 dp, minimum 48x48 dp touch targets).
+ * - Nothing selected: Media, Edit, Layer, Audio, Text, Ratio
+ * - Clip selected: Back, Split, Speed, Transform, Volume, Blur/Mask, Adjust, Duplicate, Delete
  */
 @Composable
 fun StudioBottomDock(
@@ -99,21 +104,28 @@ fun StudioBottomDock(
     onSplit: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
-    onAddMarker: () -> Unit,
 ) {
+    val haptic = LocalHapticFeedback.current
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .height(68.dp)
             .background(ZenkaiSurface)
-            .border(1.dp, ZenkaiBorder)
+            .border(0.5.dp, ZenkaiBorder)
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(horizontal = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (selectedClip == null) {
-            DockActionItem(Icons.Default.ContentCut, "Edit", false, onClick = onSelectPlayheadClip)
             DockActionItem(Icons.Default.VideoLibrary, "Media", false, onClick = onImportVideo)
+            DockActionItem(Icons.Default.ContentCut, "Edit", false, onClick = onSelectPlayheadClip)
+            DockActionItem(
+                Icons.Default.Layers,
+                "Layer",
+                activeInspector == StudioInspectorTab.ADD_TEXT,
+            ) { onOpenInspector(StudioInspectorTab.ADD_TEXT) }
             DockActionItem(Icons.Default.MusicNote, "Audio", false, onClick = onImportAudio)
             DockActionItem(
                 Icons.Default.Title,
@@ -125,21 +137,22 @@ fun StudioBottomDock(
                 "Ratio",
                 activeInspector == StudioInspectorTab.RATIO,
             ) { onOpenInspector(StudioInspectorTab.RATIO) }
-            DockActionItem(Icons.Default.BookmarkAdd, "Marker", false, onClick = onAddMarker)
         } else {
-            // Back chevron to main dock (CapCut / VN muscle memory)
             Box(
                 modifier = Modifier
-                    .size(40.dp, 48.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(ZenkaiSurfaceElevated)
                     .clickable(onClick = onDeselectClip),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
             }
-            Spacer(Modifier.width(4.dp))
-            DockActionItem(Icons.Default.ContentCut, "Split", false, onClick = onSplit)
+            Spacer(Modifier.width(2.dp))
+            DockActionItem(Icons.Default.ContentCut, "Split", false) {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                onSplit()
+            }
             if (!selectedClip.isTextClip) {
                 DockActionItem(
                     Icons.Default.Speed,
@@ -147,23 +160,31 @@ fun StudioBottomDock(
                     activeInspector == StudioInspectorTab.SPEED,
                 ) { onOpenInspector(StudioInspectorTab.SPEED) }
                 DockActionItem(
+                    Icons.Default.CropRotate,
+                    "Transform",
+                    activeInspector == StudioInspectorTab.TRANSFORM,
+                ) { onOpenInspector(StudioInspectorTab.TRANSFORM) }
+                DockActionItem(
                     if (selectedClip.isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                     "Volume",
                     activeInspector == StudioInspectorTab.VOLUME,
                 ) { onOpenInspector(StudioInspectorTab.VOLUME) }
                 DockActionItem(
+                    Icons.Default.BlurOn,
+                    "Blur/Mask",
+                    activeInspector == StudioInspectorTab.BLUR_MASK,
+                ) { onOpenInspector(StudioInspectorTab.BLUR_MASK) }
+                DockActionItem(
                     Icons.Default.ColorLens,
                     "Adjust",
                     activeInspector == StudioInspectorTab.ADJUST,
                 ) { onOpenInspector(StudioInspectorTab.ADJUST) }
-                DockActionItem(
-                    Icons.Default.CropRotate,
-                    "Transform",
-                    activeInspector == StudioInspectorTab.TRANSFORM,
-                ) { onOpenInspector(StudioInspectorTab.TRANSFORM) }
             }
             DockActionItem(Icons.Default.ContentCopy, "Duplicate", false, onClick = onDuplicate)
-            DockActionItem(Icons.Default.Delete, "Delete", false, tint = Color(0xFFEF4444), onClick = onDelete)
+            DockActionItem(Icons.Default.Delete, "Delete", false, tint = ZenkaiAccent) {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                onDelete()
+            }
         }
     }
 }
@@ -179,15 +200,17 @@ private fun DockActionItem(
     val activeTint = if (isActive) ZenkaiAccent else tint
     Column(
         modifier = Modifier
-            .width(62.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (isActive) Color(0xFF2C1717) else Color.Transparent)
+            .widthIn(min = 58.dp)
+            .heightIn(min = 52.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (isActive) Color(0xFF2B1416) else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(vertical = 6.dp),
+            .padding(horizontal = 6.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+        verticalArrangement = Arrangement.Center,
     ) {
-        Icon(icon, contentDescription = label, tint = activeTint, modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = label, tint = activeTint, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.height(3.dp))
         Text(
             text = label,
             color = if (isActive) ZenkaiAccent else Color(0xFFD4D4D8),
@@ -199,7 +222,7 @@ private fun DockActionItem(
 }
 
 /**
- * Inline docked inspector panel (keeps the video preview visible above while adjusting!).
+ * Inline Bottom Sheet inspector panel over the lower zone (keeps preview visible above).
  */
 @Composable
 fun StudioInlineInspector(
@@ -220,7 +243,7 @@ fun StudioInlineInspector(
         modifier = Modifier
             .fillMaxWidth()
             .background(ZenkaiSurface)
-            .border(1.dp, ZenkaiBorder)
+            .border(0.5.dp, ZenkaiBorder)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -234,8 +257,9 @@ fun StudioInlineInspector(
                     StudioInspectorTab.SPEED -> "SPEED"
                     StudioInspectorTab.VOLUME -> "AUDIO VOLUME"
                     StudioInspectorTab.ADJUST -> "FILTERS & ADJUST"
-                    StudioInspectorTab.TRANSFORM -> "TRANSFORM"
-                    StudioInspectorTab.ADD_TEXT -> "ADD TEXT OVERLAY"
+                    StudioInspectorTab.TRANSFORM -> "CROP / TRANSFORM"
+                    StudioInspectorTab.BLUR_MASK -> "BLUR / PRIVACY MASK"
+                    StudioInspectorTab.ADD_TEXT -> "ADD TEXT / LAYER"
                     StudioInspectorTab.RATIO -> "CANVAS RATIO"
                     StudioInspectorTab.NONE -> ""
                 },
@@ -243,7 +267,7 @@ fun StudioInlineInspector(
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
             )
-            IconButton(onClick = onClose, modifier = Modifier.size(28.dp)) {
+            IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Default.Check, contentDescription = "Done", tint = ZenkaiAccent)
             }
         }
@@ -274,7 +298,7 @@ fun StudioInlineInspector(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    IconButton(onClick = { onApplyVolume(vol, !clip.isMuted) }) {
+                    IconButton(onClick = { onApplyVolume(vol, !clip.isMuted) }, modifier = Modifier.size(48.dp)) {
                         Icon(
                             imageVector = if (clip.isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                             contentDescription = "Mute",
@@ -328,13 +352,16 @@ fun StudioInlineInspector(
             StudioInspectorTab.TRANSFORM -> {
                 val clip = selectedClip ?: return
                 val t = clip.transform
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     FilterChip(
                         selected = false,
                         onClick = {
                             onApplyTransform(t.copy(rotationDegrees = (t.rotationDegrees + 90f) % 360f))
                         },
-                        leadingIcon = { Icon(Icons.Default.RotateRight, null, Modifier.size(16.dp)) },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.RotateRight, null, Modifier.size(16.dp)) },
                         label = { Text("${t.rotationDegrees.toInt()}°") },
                     )
                     FilterChip(
@@ -357,11 +384,19 @@ fun StudioInlineInspector(
                 }
             }
 
+            StudioInspectorTab.BLUR_MASK -> {
+                Text(
+                    text = "Privacy Blur / Pixelate mask is scheduled for v0.5.3. Your clip and timeline state remain untouched.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
             StudioInspectorTab.ADD_TEXT -> {
                 var text by remember { mutableStateOf("") }
                 var durationMs by remember { mutableLongStateOf(3_000L) }
                 var colorArgb by remember { mutableLongStateOf(0xFFFFFFFFL) }
-                val swatches = listOf(0xFFFFFFFFL, 0xFFFACC15L, 0xFFE57373L, 0xFF38BDF8L)
+                val swatches = listOf(0xFFFFFFFFL, 0xFFFACC15L, 0xFFE53935L, 0xFF00D4FFL)
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -403,7 +438,7 @@ fun StudioInlineInspector(
                         swatches.forEach { argb ->
                             Box(
                                 modifier = Modifier
-                                    .size(24.dp)
+                                    .size(28.dp)
                                     .clip(CircleShape)
                                     .background(Color(argb.toInt()))
                                     .border(

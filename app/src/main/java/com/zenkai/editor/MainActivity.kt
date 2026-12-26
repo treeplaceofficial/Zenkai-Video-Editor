@@ -9,11 +9,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import com.zenkai.editor.integrations.zenkai.ZenkaiEcosystemHandoff
 import com.zenkai.editor.ui.components.StudioOrientationMode
 import com.zenkai.editor.ui.screens.EditorStudioScreen
@@ -38,7 +36,6 @@ class MainActivity : ComponentActivity() {
             ZenkaiEditorTheme {
                 val uiState by viewModel.uiState.collectAsState()
                 val previewState by viewModel.previewState.collectAsState()
-                var orientationMode by remember { mutableStateOf(StudioOrientationMode.AUTO) }
 
                 val videoImportLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenMultipleDocuments(),
@@ -53,10 +50,22 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val activeProject = uiState.activeProject
-                if (activeProject == null) {
-                    if (requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
-                        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+
+                // True physical-sensor auto-rotate inside the editor:
+                // SCREEN_ORIENTATION_SENSOR follows phone tilt automatically even when system auto-rotate is off.
+                LaunchedEffect(activeProject != null, uiState.orientationMode) {
+                    requestedOrientation = if (activeProject == null) {
+                        ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    } else {
+                        when (uiState.orientationMode) {
+                            StudioOrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_SENSOR
+                            StudioOrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                            StudioOrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                        }
                     }
+                }
+
+                if (activeProject == null) {
                     ProjectsHubScreen(
                         uiState = uiState,
                         onCreateProject = { name, settings ->
@@ -72,32 +81,16 @@ class MainActivity : ComponentActivity() {
                         uiState = uiState,
                         previewState = previewState,
                         player = viewModel.previewEngine.player,
-                        orientationMode = orientationMode,
-                        onToggleOrientation = {
-                            val next = when (orientationMode) {
-                                StudioOrientationMode.AUTO -> StudioOrientationMode.LANDSCAPE
-                                StudioOrientationMode.LANDSCAPE -> StudioOrientationMode.PORTRAIT
-                                StudioOrientationMode.PORTRAIT -> StudioOrientationMode.AUTO
-                            }
-                            orientationMode = next
-                            requestedOrientation = when (next) {
-                                StudioOrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                                StudioOrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                                StudioOrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                            }
-                        },
-                        onSelectOrientation = { mode ->
-                            orientationMode = mode
-                            requestedOrientation = when (mode) {
-                                StudioOrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                                StudioOrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                                StudioOrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                            }
-                        },
+                        orientationMode = uiState.orientationMode,
+                        onToggleOrientation = { viewModel.cycleOrientationMode() },
+                        onSelectOrientation = viewModel::setOrientationMode,
                         onUpdateProjectSettings = viewModel::updateProjectSettings,
+                        onSetActiveInspector = viewModel::setActiveInspector,
+                        onSetTimelineZoom = viewModel::setTimelineZoom,
+                        onToggleTimelineExpanded = viewModel::toggleTimelineExpanded,
+                        onToggleFullscreenPreview = viewModel::toggleFullscreenPreview,
                         onBack = {
-                            orientationMode = StudioOrientationMode.AUTO
-                            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                            viewModel.setOrientationMode(StudioOrientationMode.AUTO)
                             viewModel.closeActiveProject()
                         },
                         onImportVideoClick = {

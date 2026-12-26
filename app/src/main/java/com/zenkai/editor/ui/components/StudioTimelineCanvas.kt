@@ -128,7 +128,11 @@ fun StudioTimelineCanvas(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color(0xFF0E0E11))
+            .background(ZenkaiBg)
+            .clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null,
+            ) { onSelectClip(null) }
             .pointerInput(dpPerSecond) {
                 detectTransformGestures { _, _, zoom, _ ->
                     if (kotlin.math.abs(zoom - 1f) > 0.02f) {

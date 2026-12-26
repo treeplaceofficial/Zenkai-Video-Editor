@@ -41,11 +41,19 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
+import com.zenkai.editor.ui.components.StudioInspectorTab
+import com.zenkai.editor.ui.components.StudioOrientationMode
+
 data class EditorUiState(
     val projects: List<ProjectSummary> = emptyList(),
     val activeProject: ZenkaiProject? = null,
     val selectedClipId: String? = null,
     val clipFilmstrips: Map<String, List<Bitmap>> = emptyMap(),
+    val activeInspector: StudioInspectorTab = StudioInspectorTab.NONE,
+    val timelineDpPerSecond: Float = 52f,
+    val isTimelineExpanded: Boolean = false,
+    val isFullscreenPreview: Boolean = false,
+    val orientationMode: StudioOrientationMode = StudioOrientationMode.AUTO,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val deviceProfile: DeviceCapabilityProfile? = null,
@@ -238,7 +246,55 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectClip(clipId: String?) {
-        _uiState.update { it.copy(selectedClipId = clipId) }
+        _uiState.update { state ->
+            val resetInspector = if (clipId == null &&
+                state.activeInspector in setOf(
+                    StudioInspectorTab.SPEED,
+                    StudioInspectorTab.VOLUME,
+                    StudioInspectorTab.ADJUST,
+                    StudioInspectorTab.TRANSFORM,
+                    StudioInspectorTab.BLUR_MASK,
+                )
+            ) {
+                StudioInspectorTab.NONE
+            } else {
+                state.activeInspector
+            }
+            state.copy(selectedClipId = clipId, activeInspector = resetInspector)
+        }
+    }
+
+    fun setActiveInspector(tab: StudioInspectorTab) {
+        _uiState.update { state ->
+            val next = if (state.activeInspector == tab) StudioInspectorTab.NONE else tab
+            state.copy(activeInspector = next)
+        }
+    }
+
+    fun setTimelineZoom(dpPerSecond: Float) {
+        _uiState.update { it.copy(timelineDpPerSecond = dpPerSecond.coerceIn(24f, 130f)) }
+    }
+
+    fun toggleTimelineExpanded() {
+        _uiState.update { it.copy(isTimelineExpanded = !it.isTimelineExpanded) }
+    }
+
+    fun toggleFullscreenPreview() {
+        _uiState.update { it.copy(isFullscreenPreview = !it.isFullscreenPreview) }
+    }
+
+    fun setOrientationMode(mode: StudioOrientationMode) {
+        _uiState.update { it.copy(orientationMode = mode) }
+    }
+
+    fun cycleOrientationMode(): StudioOrientationMode {
+        val next = when (_uiState.value.orientationMode) {
+            StudioOrientationMode.AUTO -> StudioOrientationMode.LANDSCAPE
+            StudioOrientationMode.LANDSCAPE -> StudioOrientationMode.PORTRAIT
+            StudioOrientationMode.PORTRAIT -> StudioOrientationMode.AUTO
+        }
+        _uiState.update { it.copy(orientationMode = next) }
+        return next
     }
 
     fun selectClipAtPlayhead() {
