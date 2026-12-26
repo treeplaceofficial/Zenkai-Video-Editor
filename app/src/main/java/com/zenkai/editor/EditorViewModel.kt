@@ -1,0 +1,440 @@
+package com.zenkai.editor
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.zenkai.editor.core.ingest.AndroidMediaImporter
+import com.zenkai.editor.core.media.MediaType
+import com.zenkai.editor.core.preview.PreviewQualityMode
+import com.zenkai.editor.core.preview.PreviewState
+import com.zenkai.editor.core.preview.TimelinePreviewEngine
+import com.zenkai.editor.core.project.MediaAsset
+import com.zenkai.editor.core.project.ProjectSettings
+import com.zenkai.editor.core.project.ZenkaiProject
+import com.zenkai.editor.core.recovery.ProjectRepository
+import com.zenkai.editor.core.recovery.ProjectSummary
+import com.zenkai.editor.core.render.AndroidRenderEngine
+import com.zenkai.editor.core.render.ExportConfig
+import com.zenkai.editor.core.render.ExportStatus
+import com.zenkai.editor.core.timeline.EditHistory
+import com.zenkai.editor.core.timeline.TimelineEngine
+import com.zenkai.editor.core.timeline.TrackType
+import com.zenkai.editor.integrations.zenkai.IncomingMediaHandoff
+import com.zenkai.editor.platform.android.DeviceCapabilityProfile
+import com.zenkai.editor.platform.android.DeviceCapabilityProfiler
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.UUID
+
+data class EditorUiState(
+    val projects: List<ProjectSummary> = emptyList(),
+    val activeProject: ZenkaiProject? = null,
+    val selectedClipId: String? = null,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
+    val deviceProfile: DeviceCapabilityProfile? = null,
+    val exportStatus: ExportStatus = ExportStatus.Idle,
+    val statusMessage: String? = null,
+    val isImporting: Boolean = false,
+    val pendingRecoveryProjectId: String? = null,
+)
+
+class EditorViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val repository = ProjectRepository(File(application.filesDir, "zenkai_projects"))
+    private val importer = AndroidMediaImporter(application)
+    val previewEngine = TimelinePreviewEngine(application)
+    private val renderEngine = AndroidRenderEngine(application)
+
+    private var history: EditHistory<ZenkaiProject>? = null
+
+    private val _uiState = MutableStateFlow(EditorUiState())
+    val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
+    val previewState: StateFlow<PreviewState> = previewEngine.state
+
+    init {
+        viewModelScope.launch {
+            val profile = withContext(Dispatchers.Default) {
+                DeviceCapabilityProfiler.probe(getApplication())
+            }
+            previewEngine.setQualityMode(PreviewQualityMode.AUTO, profile.recommendedPreviewHeight)
+            val projects = withContext(Dispatchers.IO) { repository.listProjects() }
+            _uiState.update { it.copy(deviceProfile = profile, projects = projects) }
+        }
+
+        viewModelScope.launch {
+            while (isActive) {
+                if (previewEngine.player.isPlaying) {
+                    previewEngine.updatePosition()
+                }
+                delay(60L)
+            }
+        }
+    }
+
+    fun refreshProjects() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val list = repository.listProjects()
+            _uiState.update { it.copy(projects = list) }
+        }
+    }
+
+    fun createProject(name: String, settings: ProjectSettings, sourceApp: String? = null) {
+        val project = ZenkaiProject.createNew(name = name, settings = settings, sourceEcosystemApp = sourceApp)
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.save(project)
+            val list = repository.listProjects()
+            withContext(Dispatchers.Main) {
+                openLoadedProject(project, list)
+            }
+        }
+    }
+
+    fun openProject(projectId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (repository.hasRecoverySnapshot(projectId)) {
+                _uiState.update { it.copy(pendingRecoveryProjectId = projectId) }
+                return@launch
+            }
+            val loaded = repository.load(projectId, preferAutosave = false) ?: return@launch
+            val checked = verifyAssetAvailability(loaded)
+            withContext(Dispatchers.Main) {
+                openLoadedProject(checked, _uiState.value.projects)
+            }
+        }
+    }
+
+    fun resolveRecovery(projectId: String, recoverAutosave: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val loaded = repository.load(projectId, preferAutosave = recoverAutosave)
+            if (!recoverAutosave) {
+                repository.discardAutosave(projectId)
+            }
+            val list = repository.listProjects()
+            if (loaded != null) {
+                val checked = verifyAssetAvailability(loaded)
+                withContext(Dispatchers.Main) {
+                    _uiState.update { it.copy(pendingRecoveryProjectId = null) }
+                    openLoadedProject(checked, list)
+                }
+            } else {
+                _uiState.update { it.copy(pendingRecoveryProjectId = null, projects = list) }
+            }
+        }
+    }
+
+    fun closeActiveProject() {
+        previewEngine.pause()
+        val current = _uiState.value.activeProject
+        if (current != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                repository.save(current, clearAutosave = true)
+                val list = repository.listProjects()
+                _uiState.update {
+                    it.copy(
+                        activeProject = null,
+                        selectedClipId = null,
+                        projects = list,
+                        exportStatus = ExportStatus.Idle,
+                    )
+                }
+            }
+        } else {
+            _uiState.update { it.copy(activeProject = null, selectedClipId = null) }
+        }
+    }
+
+    fun deleteProject(projectId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.deleteProject(projectId)
+            val list = repository.listProjects()
+            _uiState.update { it.copy(projects = list) }
+        }
+    }
+
+    fun handleEcosystemHandoff(handoff: IncomingMediaHandoff) {
+        val suggested = handoff.suggestedProjectName ?: "Zenkai Edit"
+        val project = ZenkaiProject.createNew(
+            name = suggested,
+            sourceEcosystemApp = handoff.sourceApp,
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.save(project)
+            val list = repository.listProjects()
+            withContext(Dispatchers.Main) {
+                openLoadedProject(project, list)
+                importMediaUris(handoff.uris)
+            }
+        }
+    }
+
+    fun importMediaUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val baseProject = _uiState.value.activeProject ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isImporting = true, statusMessage = null) }
+            var working = baseProject
+            var importedCount = 0
+            var lastError: String? = null
+
+            for (uri in uris) {
+                val result = importer.inspect(uri)
+                result.onSuccess { info ->
+                    val asset = MediaAsset(
+                        id = UUID.randomUUID().toString(),
+                        info = info,
+                        addedAtEpochMs = System.currentTimeMillis(),
+                    )
+                    val targetTrackType = when (info.mediaType) {
+                        MediaType.AUDIO -> TrackType.AUDIO
+                        MediaType.IMAGE -> TrackType.VIDEO
+                        else -> TrackType.VIDEO
+                    }
+                    val targetTrack = working.timeline.tracks.firstOrNull { it.type == targetTrackType }
+                        ?: run {
+                            val updatedTimeline = TimelineEngine.addTrack(working.timeline, targetTrackType)
+                            working = working.copy(timeline = updatedTimeline)
+                            working.timeline.tracks.last()
+                        }
+                    val updatedTimeline = TimelineEngine.appendClip(
+                        timeline = working.timeline,
+                        trackId = targetTrack.id,
+                        assetId = asset.id,
+                        label = info.displayName,
+                        sourceDurationMs = info.durationMs,
+                    )
+                    working = working.copy(
+                        assets = working.assets + asset,
+                        timeline = updatedTimeline,
+                        updatedAtEpochMs = System.currentTimeMillis(),
+                    )
+                    importedCount++
+                }.onFailure { err ->
+                    lastError = err.localizedMessage ?: "Failed to inspect selected media."
+                }
+            }
+
+            if (importedCount > 0) {
+                commitEdit(working, reloadPreview = true)
+            }
+            _uiState.update {
+                it.copy(
+                    isImporting = false,
+                    statusMessage = lastError ?: if (importedCount > 0) "Imported $importedCount file(s)" else null,
+                )
+            }
+        }
+    }
+
+    fun selectClip(clipId: String?) {
+        _uiState.update { it.copy(selectedClipId = clipId) }
+    }
+
+    fun addTrack(type: TrackType) {
+        val current = _uiState.value.activeProject ?: return
+        val updated = current.copy(
+            timeline = TimelineEngine.addTrack(current.timeline, type),
+            updatedAtEpochMs = System.currentTimeMillis(),
+        )
+        commitEdit(updated, reloadPreview = false)
+    }
+
+    fun splitSelectedClipAtPlayhead() {
+        val current = _uiState.value.activeProject ?: return
+        val clipId = _uiState.value.selectedClipId ?: previewState.value.activeClipId ?: return
+        val playheadMs = previewState.value.positionMs
+        runCatching {
+            TimelineEngine.splitClip(current.timeline, clipId, playheadMs)
+        }.onSuccess { updatedTimeline ->
+            commitEdit(
+                current.copy(timeline = updatedTimeline, updatedAtEpochMs = System.currentTimeMillis()),
+                reloadPreview = true,
+            )
+            _uiState.update { it.copy(statusMessage = "Clip split at ${formatTimecode(playheadMs)}") }
+        }.onFailure { err ->
+            _uiState.update { it.copy(statusMessage = err.message ?: "Move playhead inside the clip to split.") }
+        }
+    }
+
+    fun trimSelectedClip(deltaStartMs: Long = 0L, deltaEndMs: Long = 0L) {
+        val current = _uiState.value.activeProject ?: return
+        val clipId = _uiState.value.selectedClipId ?: return
+        val (_, clip) = current.timeline.findClip(clipId) ?: return
+        val asset = current.findAsset(clip.assetId) ?: return
+        runCatching {
+            TimelineEngine.trimClip(
+                timeline = current.timeline,
+                clipId = clipId,
+                newSourceStartMs = clip.sourceStartMs + deltaStartMs,
+                newSourceEndMs = clip.sourceEndMs + deltaEndMs,
+                maxAssetDurationMs = asset.info.durationMs,
+                rippleFollowingClips = true,
+            )
+        }.onSuccess { updatedTimeline ->
+            commitEdit(
+                current.copy(timeline = updatedTimeline, updatedAtEpochMs = System.currentTimeMillis()),
+                reloadPreview = true,
+            )
+        }.onFailure { err ->
+            _uiState.update { it.copy(statusMessage = err.message) }
+        }
+    }
+
+    fun toggleMuteSelectedClip() {
+        val current = _uiState.value.activeProject ?: return
+        val clipId = _uiState.value.selectedClipId ?: return
+        val (_, clip) = current.timeline.findClip(clipId) ?: return
+        val updatedTimeline = TimelineEngine.setClipVolume(
+            timeline = current.timeline,
+            clipId = clipId,
+            volume = clip.volume,
+            isMuted = !clip.isMuted,
+        )
+        commitEdit(
+            current.copy(timeline = updatedTimeline, updatedAtEpochMs = System.currentTimeMillis()),
+            reloadPreview = false,
+        )
+    }
+
+    fun deleteSelectedClip(ripple: Boolean) {
+        val current = _uiState.value.activeProject ?: return
+        val clipId = _uiState.value.selectedClipId ?: return
+        runCatching {
+            TimelineEngine.deleteClip(current.timeline, clipId, ripple = ripple)
+        }.onSuccess { updatedTimeline ->
+            _uiState.update { it.copy(selectedClipId = null) }
+            commitEdit(
+                current.copy(timeline = updatedTimeline, updatedAtEpochMs = System.currentTimeMillis()),
+                reloadPreview = true,
+            )
+        }
+    }
+
+    fun addMarkerAtPlayhead() {
+        val current = _uiState.value.activeProject ?: return
+        val pos = previewState.value.positionMs
+        val updatedTimeline = TimelineEngine.addMarker(
+            timeline = current.timeline,
+            timeMs = pos,
+            label = "M${current.timeline.markers.size + 1}",
+        )
+        commitEdit(
+            current.copy(timeline = updatedTimeline, updatedAtEpochMs = System.currentTimeMillis()),
+            reloadPreview = false,
+        )
+    }
+
+    fun undo() {
+        val prev = history?.undo() ?: return
+        applyRestoredState(prev)
+    }
+
+    fun redo() {
+        val next = history?.redo() ?: return
+        applyRestoredState(next)
+    }
+
+    fun setPreviewQuality(mode: PreviewQualityMode) {
+        val recommended = _uiState.value.deviceProfile?.recommendedPreviewHeight ?: 720
+        previewEngine.setQualityMode(mode, recommended)
+    }
+
+    fun startExport(config: ExportConfig) {
+        val project = _uiState.value.activeProject ?: return
+        previewEngine.pause()
+        renderEngine.startExport(project, config) { status ->
+            _uiState.update { it.copy(exportStatus = status) }
+        }
+    }
+
+    fun cancelExport() {
+        renderEngine.cancelExport()
+        _uiState.update { it.copy(exportStatus = ExportStatus.Idle) }
+    }
+
+    fun resetExportStatus() {
+        _uiState.update { it.copy(exportStatus = ExportStatus.Idle) }
+    }
+
+    fun clearStatusMessage() {
+        _uiState.update { it.copy(statusMessage = null) }
+    }
+
+    private fun openLoadedProject(project: ZenkaiProject, projects: List<ProjectSummary>) {
+        history = EditHistory(project)
+        previewEngine.loadProject(project)
+        _uiState.update {
+            it.copy(
+                activeProject = project,
+                projects = projects,
+                selectedClipId = project.timeline.tracks.firstOrNull()?.clips?.firstOrNull()?.id,
+                canUndo = false,
+                canRedo = false,
+                exportStatus = ExportStatus.Idle,
+            )
+        }
+    }
+
+    private fun commitEdit(nextProject: ZenkaiProject, reloadPreview: Boolean) {
+        history?.push(nextProject)
+        if (reloadPreview) {
+            previewEngine.loadProject(nextProject)
+        }
+        _uiState.update {
+            it.copy(
+                activeProject = nextProject,
+                canUndo = history?.canUndo == true,
+                canRedo = history?.canRedo == true,
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.saveAutosave(nextProject)
+        }
+    }
+
+    private fun applyRestoredState(project: ZenkaiProject) {
+        previewEngine.loadProject(project)
+        _uiState.update {
+            it.copy(
+                activeProject = project,
+                canUndo = history?.canUndo == true,
+                canRedo = history?.canRedo == true,
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.saveAutosave(project)
+        }
+    }
+
+    private fun verifyAssetAvailability(project: ZenkaiProject): ZenkaiProject {
+        val reachable = project.assets
+            .filter { importer.isUriAccessible(it.info.uri) }
+            .map { it.info.uri }
+            .toSet()
+        return project.markMissingAssets(reachable)
+    }
+
+    override fun onCleared() {
+        renderEngine.cancelExport()
+        previewEngine.release()
+        super.onCleared()
+    }
+}
+
+fun formatTimecode(ms: Long): String {
+    val safe = ms.coerceAtLeast(0L)
+    val totalSeconds = safe / 1000L
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    val tenths = (safe % 1000L) / 100L
+    return "%02d:%02d.%d".format(minutes, seconds, tenths)
+}
