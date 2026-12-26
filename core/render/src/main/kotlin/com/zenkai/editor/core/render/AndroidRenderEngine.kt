@@ -2,6 +2,7 @@ package com.zenkai.editor.core.render
 
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Typeface
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
@@ -11,11 +12,29 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.text.Spannable
+import android.text.SpannableString
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.text.style.StyleSpan
 import androidx.annotation.OptIn
+import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.Brightness
+import androidx.media3.effect.Contrast
+import androidx.media3.effect.HslAdjustment
+import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
+import androidx.media3.effect.RgbAdjustment
+import androidx.media3.effect.RgbFilter
+import androidx.media3.effect.ScaleAndRotateTransformation
+import androidx.media3.effect.StaticOverlaySettings
+import androidx.media3.effect.TextOverlay
+import androidx.media3.effect.TextureOverlay
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
@@ -25,6 +44,9 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import com.zenkai.editor.core.project.ZenkaiProject
+import com.zenkai.editor.core.timeline.ColorGrade
+import com.zenkai.editor.core.timeline.ColorPreset
+import com.zenkai.editor.core.timeline.TimelineClip
 import com.zenkai.editor.core.timeline.TrackType
 import java.io.File
 import java.io.FileInputStream
@@ -79,8 +101,13 @@ sealed interface ExportStatus {
 
 /**
  * Hardware-accelerated export engine backed by AndroidX Media3 Transformer.
- * Always exports from original source assets (never proxies), renders into a private temporary file,
- * verifies container/duration/tracks, and only then publishes to Android MediaStore.
+ * Supports:
+ * - Multi-track composition (primary video sequence + parallel audio/music sequences)
+ * - Non-destructive 2D transforms (scale, rotation)
+ * - GPU color grading & presets (brightness, contrast, saturation, monochrome/vivid/cinema/warm/cool)
+ * - Text overlays baked from TEXT tracks
+ * - Clip playback speed adjustments
+ * - Post-export container/duration/track verification before atomic MediaStore publishing
  */
 class AndroidRenderEngine(private val context: Context) {
 
@@ -96,14 +123,19 @@ class AndroidRenderEngine(private val context: Context) {
         onStatus: (ExportStatus) -> Unit,
     ) {
         val primaryVideoTrack = project.timeline.tracks.firstOrNull { it.type == TrackType.VIDEO }
-        val clips = primaryVideoTrack?.clips?.sortedBy { it.timelineStartMs }.orEmpty()
-        if (clips.isEmpty()) {
+        val videoClips = primaryVideoTrack?.clips?.sortedBy { it.timelineStartMs }.orEmpty()
+        if (videoClips.isEmpty()) {
             onStatus(ExportStatus.Failed("Timeline has no video clips to export."))
             return
         }
 
-        val editedItems = mutableListOf<EditedMediaItem>()
-        for (clip in clips) {
+        val textClips = project.timeline.tracks
+            .filter { it.type == TrackType.TEXT && it.isVisible }
+            .flatMap { it.clips }
+            .filter { it.isTextClip }
+
+        val videoEditedItems = mutableListOf<EditedMediaItem>()
+        for (clip in videoClips) {
             val asset = project.findAsset(clip.assetId)
             if (asset == null || asset.isMissing) {
                 onStatus(ExportStatus.Failed("Missing source media for clip '${clip.label}'. Relink before exporting."))
@@ -119,22 +151,64 @@ class AndroidRenderEngine(private val context: Context) {
                 )
                 .build()
 
-            val videoEffects = listOf(
-                Presentation.createForHeight(config.resolution.height),
-            )
+            val videoEffects = buildVideoEffects(clip, config, textClips)
+            val audioProcessors = mutableListOf<AudioProcessor>()
+
+            val effects = if (kotlin.math.abs(clip.speed - 1.0) > 0.01) {
+                val speed = clip.speed.toFloat().coerceIn(0.25f, 4.0f)
+                val speedProvider = object : SpeedProvider {
+                    override fun getSpeed(timeUs: Long): Float = speed
+                    override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = androidx.media3.common.C.TIME_UNSET
+                }
+                val speedPair = Effects.createExperimentalSpeedChangingEffect(speedProvider)
+                audioProcessors += speedPair.first
+                Effects(audioProcessors, videoEffects + speedPair.second)
+            } else {
+                Effects(audioProcessors, videoEffects)
+            }
+
             val editedItem = EditedMediaItem.Builder(mediaItem)
-                .setRemoveAudio(clip.isMuted || clip.volume <= 0f)
-                .setEffects(Effects(emptyList(), videoEffects))
+                .setRemoveAudio(clip.isMuted || clip.volume <= 0f || primaryVideoTrack?.isMuted == true)
+                .setEffects(effects)
                 .build()
-            editedItems += editedItem
+            videoEditedItems += editedItem
+        }
+
+        val sequences = mutableListOf<EditedMediaItemSequence>()
+        sequences += EditedMediaItemSequence.Builder(videoEditedItems).build()
+
+        // Add parallel AUDIO tracks for music/voiceover mixing
+        val audioTracks = project.timeline.tracks.filter { it.type == TrackType.AUDIO && !it.isMuted }
+        for (audioTrack in audioTracks) {
+            val audioClips = audioTrack.clips.sortedBy { it.timelineStartMs }
+            if (audioClips.isEmpty()) continue
+            val audioItems = audioClips.mapNotNull { clip ->
+                if (clip.isMuted || clip.volume <= 0f) return@mapNotNull null
+                val asset = project.findAsset(clip.assetId) ?: return@mapNotNull null
+                if (asset.isMissing) return@mapNotNull null
+                val item = MediaItem.Builder()
+                    .setUri(asset.info.uri)
+                    .setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(clip.sourceStartMs)
+                            .setEndPositionMs(clip.sourceEndMs)
+                            .build(),
+                    )
+                    .build()
+                EditedMediaItem.Builder(item)
+                    .setRemoveVideo(true)
+                    .build()
+            }
+            if (audioItems.isNotEmpty()) {
+                sequences += EditedMediaItemSequence.Builder(audioItems).build()
+            }
         }
 
         val tempDir = File(context.cacheDir, "exports_in_progress").apply { mkdirs() }
         val tempFile = File(tempDir, "export_${System.currentTimeMillis()}.mp4")
         activeTempFile = tempFile
 
-        val sequence = EditedMediaItemSequence.Builder(editedItems).build()
-        val composition = Composition.Builder(listOf(sequence)).build()
+        val composition = Composition.Builder(sequences).build()
 
         val transformer = Transformer.Builder(context.applicationContext)
             .setVideoMimeType(config.codec.mimeType)
@@ -192,6 +266,90 @@ class AndroidRenderEngine(private val context: Context) {
         onStatus(ExportStatus.Running(0))
         transformer.start(composition, tempFile.absolutePath)
         startProgressPolling(transformer, onStatus)
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun buildVideoEffects(
+        clip: TimelineClip,
+        config: ExportConfig,
+        textClips: List<TimelineClip>,
+    ): List<Effect> {
+        val effects = mutableListOf<Effect>()
+
+        // 1. Resolution target
+        effects += Presentation.createForHeight(config.resolution.height)
+
+        // 2. 2D Transform (scale & rotation)
+        if (!clip.transform.isIdentity) {
+            effects += ScaleAndRotateTransformation.Builder()
+                .setScale(clip.transform.scaleX, clip.transform.scaleY)
+                .setRotationDegrees(clip.transform.rotationDegrees)
+                .build()
+        }
+
+        // 3. GPU Color Grade & Preset
+        effects += buildColorEffects(clip.colorGrade)
+
+        // 4. Overlapping Text Overlays
+        val overlappingText = textClips.filter { tc ->
+            tc.timelineEndMs > clip.timelineStartMs && tc.timelineStartMs < clip.timelineEndMs
+        }
+        if (overlappingText.isNotEmpty()) {
+            val overlays = overlappingText.mapNotNull { tc ->
+                val cfg = tc.textOverlay ?: return@mapNotNull null
+                val spannable = SpannableString(cfg.text).apply {
+                    setSpan(ForegroundColorSpan(cfg.colorArgb.toInt()), 0, length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    setSpan(StyleSpan(Typeface.BOLD), 0, length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    setSpan(RelativeSizeSpan(1.4f), 0, length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                val settings = StaticOverlaySettings.Builder()
+                    .setBackgroundFrameAnchor(cfg.offsetX.coerceIn(-0.9f, 0.9f), (-cfg.offsetY).coerceIn(-0.9f, 0.9f))
+                    .build()
+                TextOverlay.createStaticTextOverlay(spannable, settings) as TextureOverlay
+            }
+            if (overlays.isNotEmpty()) {
+                effects += OverlayEffect(overlays)
+            }
+        }
+
+        return effects
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun buildColorEffects(grade: ColorGrade): List<Effect> {
+        if (grade.isIdentity) return emptyList()
+        val list = mutableListOf<Effect>()
+        when (grade.preset) {
+            ColorPreset.NONE -> Unit
+            ColorPreset.MONOCHROME -> list += RgbFilter.createGrayscaleFilter()
+            ColorPreset.VIVID -> {
+                list += Contrast(0.15f)
+                list += HslAdjustment.Builder().adjustSaturation(28f).build()
+            }
+            ColorPreset.CINEMA -> {
+                list += Contrast(0.22f)
+                list += HslAdjustment.Builder().adjustSaturation(-14f).build()
+                list += RgbAdjustment.Builder().setRedScale(1.04f).setBlueScale(0.95f).build()
+            }
+            ColorPreset.WARM -> {
+                list += RgbAdjustment.Builder().setRedScale(1.12f).setGreenScale(1.03f).setBlueScale(0.88f).build()
+            }
+            ColorPreset.COOL -> {
+                list += RgbAdjustment.Builder().setRedScale(0.90f).setGreenScale(1.0f).setBlueScale(1.14f).build()
+            }
+        }
+        if (grade.brightness != 0f) {
+            list += Brightness(grade.brightness.coerceIn(-0.8f, 0.8f))
+        }
+        if (grade.contrast != 0f) {
+            list += Contrast(grade.contrast.coerceIn(-0.8f, 0.8f))
+        }
+        if (grade.saturation != 0f) {
+            list += HslAdjustment.Builder()
+                .adjustSaturation((grade.saturation * 100f).coerceIn(-100f, 100f))
+                .build()
+        }
+        return list
     }
 
     @OptIn(UnstableApi::class)

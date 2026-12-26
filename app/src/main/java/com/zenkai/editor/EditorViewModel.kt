@@ -1,9 +1,11 @@
 package com.zenkai.editor
 
 import android.app.Application
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.zenkai.editor.core.decode.MediaDecodeEngine
 import com.zenkai.editor.core.ingest.AndroidMediaImporter
 import com.zenkai.editor.core.media.MediaType
 import com.zenkai.editor.core.preview.PreviewQualityMode
@@ -17,9 +19,12 @@ import com.zenkai.editor.core.recovery.ProjectSummary
 import com.zenkai.editor.core.render.AndroidRenderEngine
 import com.zenkai.editor.core.render.ExportConfig
 import com.zenkai.editor.core.render.ExportStatus
+import com.zenkai.editor.core.timeline.ColorGrade
 import com.zenkai.editor.core.timeline.EditHistory
+import com.zenkai.editor.core.timeline.TextOverlayConfig
 import com.zenkai.editor.core.timeline.TimelineEngine
 import com.zenkai.editor.core.timeline.TrackType
+import com.zenkai.editor.core.timeline.Transform2D
 import com.zenkai.editor.integrations.zenkai.IncomingMediaHandoff
 import com.zenkai.editor.platform.android.DeviceCapabilityProfile
 import com.zenkai.editor.platform.android.DeviceCapabilityProfiler
@@ -39,6 +44,7 @@ data class EditorUiState(
     val projects: List<ProjectSummary> = emptyList(),
     val activeProject: ZenkaiProject? = null,
     val selectedClipId: String? = null,
+    val clipThumbnails: Map<String, Bitmap> = emptyMap(),
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val deviceProfile: DeviceCapabilityProfile? = null,
@@ -78,13 +84,6 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 delay(60L)
             }
-        }
-    }
-
-    fun refreshProjects() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val list = repository.listProjects()
-            _uiState.update { it.copy(projects = list) }
         }
     }
 
@@ -143,13 +142,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     it.copy(
                         activeProject = null,
                         selectedClipId = null,
+                        clipThumbnails = emptyMap(),
                         projects = list,
                         exportStatus = ExportStatus.Idle,
                     )
                 }
             }
         } else {
-            _uiState.update { it.copy(activeProject = null, selectedClipId = null) }
+            _uiState.update { it.copy(activeProject = null, selectedClipId = null, clipThumbnails = emptyMap()) }
         }
     }
 
@@ -225,6 +225,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
             if (importedCount > 0) {
                 commitEdit(working, reloadPreview = true)
+                loadMissingThumbnails(working)
             }
             _uiState.update {
                 it.copy(
@@ -248,6 +249,38 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         commitEdit(updated, reloadPreview = false)
     }
 
+    fun addTextOverlayAtPlayhead(text: String, durationMs: Long = 3_000L, colorArgb: Long = 0xFFFFFFFFL) {
+        val current = _uiState.value.activeProject ?: return
+        val pos = previewState.value.positionMs
+        runCatching {
+            TimelineEngine.addTextClip(
+                timeline = current.timeline,
+                text = text,
+                startMs = pos,
+                durationMs = durationMs,
+                colorArgb = colorArgb,
+            )
+        }.onSuccess { updatedTimeline ->
+            commitEdit(
+                current.copy(timeline = updatedTimeline, updatedAtEpochMs = System.currentTimeMillis()),
+                reloadPreview = false,
+            )
+            _uiState.update { it.copy(statusMessage = "Text overlay added at ${formatTimecode(pos)}") }
+        }.onFailure { err ->
+            _uiState.update { it.copy(statusMessage = err.message) }
+        }
+    }
+
+    fun updateSelectedTextOverlay(config: TextOverlayConfig) {
+        val current = _uiState.value.activeProject ?: return
+        val clipId = _uiState.value.selectedClipId ?: return
+        val updatedTimeline = TimelineEngine.updateTextClip(current.timeline, clipId, config)
+        commitEdit(
+            current.copy(timeline = updatedTimeline, updatedAtEpochMs = System.currentTimeMillis()),
+            reloadPreview = false,
+        )
+    }
+
     fun splitSelectedClipAtPlayhead() {
         val current = _uiState.value.activeProject ?: return
         val clipId = _uiState.value.selectedClipId ?: previewState.value.activeClipId ?: return
@@ -255,10 +288,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         runCatching {
             TimelineEngine.splitClip(current.timeline, clipId, playheadMs)
         }.onSuccess { updatedTimeline ->
-            commitEdit(
-                current.copy(timeline = updatedTimeline, updatedAtEpochMs = System.currentTimeMillis()),
-                reloadPreview = true,
-            )
+            val next = current.copy(timeline = updatedTimeline, updatedAtEpochMs = System.currentTimeMillis())
+            commitEdit(next, reloadPreview = true)
+            loadMissingThumbnails(next)
             _uiState.update { it.copy(statusMessage = "Clip split at ${formatTimecode(playheadMs)}") }
         }.onFailure { err ->
             _uiState.update { it.copy(statusMessage = err.message ?: "Move playhead inside the clip to split.") }
@@ -269,36 +301,72 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val current = _uiState.value.activeProject ?: return
         val clipId = _uiState.value.selectedClipId ?: return
         val (_, clip) = current.timeline.findClip(clipId) ?: return
-        val asset = current.findAsset(clip.assetId) ?: return
+        val maxDuration = if (clip.isTextClip) {
+            60_000L
+        } else {
+            current.findAsset(clip.assetId)?.info?.durationMs ?: return
+        }
         runCatching {
             TimelineEngine.trimClip(
                 timeline = current.timeline,
                 clipId = clipId,
                 newSourceStartMs = clip.sourceStartMs + deltaStartMs,
                 newSourceEndMs = clip.sourceEndMs + deltaEndMs,
-                maxAssetDurationMs = asset.info.durationMs,
+                maxAssetDurationMs = maxDuration,
                 rippleFollowingClips = true,
             )
         }.onSuccess { updatedTimeline ->
             commitEdit(
                 current.copy(timeline = updatedTimeline, updatedAtEpochMs = System.currentTimeMillis()),
-                reloadPreview = true,
+                reloadPreview = !clip.isTextClip,
             )
         }.onFailure { err ->
             _uiState.update { it.copy(statusMessage = err.message) }
         }
     }
 
+    fun setSelectedClipSpeed(speed: Double) {
+        val current = _uiState.value.activeProject ?: return
+        val clipId = _uiState.value.selectedClipId ?: return
+        val updatedTimeline = TimelineEngine.setClipSpeed(current.timeline, clipId, speed)
+        commitEdit(
+            current.copy(timeline = updatedTimeline, updatedAtEpochMs = System.currentTimeMillis()),
+            reloadPreview = true,
+        )
+    }
+
+    fun setSelectedClipVolume(volume: Float, isMuted: Boolean = false) {
+        val current = _uiState.value.activeProject ?: return
+        val clipId = _uiState.value.selectedClipId ?: return
+        val updatedTimeline = TimelineEngine.setClipVolume(current.timeline, clipId, volume, isMuted)
+        commitEdit(
+            current.copy(timeline = updatedTimeline, updatedAtEpochMs = System.currentTimeMillis()),
+            reloadPreview = false,
+        )
+        previewEngine.updatePosition()
+    }
+
     fun toggleMuteSelectedClip() {
         val current = _uiState.value.activeProject ?: return
         val clipId = _uiState.value.selectedClipId ?: return
         val (_, clip) = current.timeline.findClip(clipId) ?: return
-        val updatedTimeline = TimelineEngine.setClipVolume(
-            timeline = current.timeline,
-            clipId = clipId,
-            volume = clip.volume,
-            isMuted = !clip.isMuted,
+        setSelectedClipVolume(clip.volume, !clip.isMuted)
+    }
+
+    fun setSelectedClipTransform(transform: Transform2D) {
+        val current = _uiState.value.activeProject ?: return
+        val clipId = _uiState.value.selectedClipId ?: return
+        val updatedTimeline = TimelineEngine.setClipTransform(current.timeline, clipId, transform)
+        commitEdit(
+            current.copy(timeline = updatedTimeline, updatedAtEpochMs = System.currentTimeMillis()),
+            reloadPreview = false,
         )
+    }
+
+    fun setSelectedClipColorGrade(colorGrade: ColorGrade) {
+        val current = _uiState.value.activeProject ?: return
+        val clipId = _uiState.value.selectedClipId ?: return
+        val updatedTimeline = TimelineEngine.setClipColorGrade(current.timeline, clipId, colorGrade)
         commitEdit(
             current.copy(timeline = updatedTimeline, updatedAtEpochMs = System.currentTimeMillis()),
             reloadPreview = false,
@@ -308,13 +376,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun deleteSelectedClip(ripple: Boolean) {
         val current = _uiState.value.activeProject ?: return
         val clipId = _uiState.value.selectedClipId ?: return
+        val (_, clip) = current.timeline.findClip(clipId) ?: return
         runCatching {
             TimelineEngine.deleteClip(current.timeline, clipId, ripple = ripple)
         }.onSuccess { updatedTimeline ->
             _uiState.update { it.copy(selectedClipId = null) }
             commitEdit(
                 current.copy(timeline = updatedTimeline, updatedAtEpochMs = System.currentTimeMillis()),
-                reloadPreview = true,
+                reloadPreview = !clip.isTextClip,
             )
         }
     }
@@ -377,10 +446,38 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 activeProject = project,
                 projects = projects,
                 selectedClipId = project.timeline.tracks.firstOrNull()?.clips?.firstOrNull()?.id,
+                clipThumbnails = emptyMap(),
                 canUndo = false,
                 canRedo = false,
                 exportStatus = ExportStatus.Idle,
             )
+        }
+        loadMissingThumbnails(project)
+    }
+
+    private fun loadMissingThumbnails(project: ZenkaiProject) {
+        val existing = _uiState.value.clipThumbnails.keys
+        val videoClips = project.timeline.tracks
+            .filter { it.type == TrackType.VIDEO }
+            .flatMap { it.clips }
+            .filter { it.id !in existing }
+        if (videoClips.isEmpty()) return
+
+        viewModelScope.launch {
+            for (clip in videoClips) {
+                val asset = project.findAsset(clip.assetId) ?: continue
+                if (asset.isMissing || !asset.info.hasVideo) continue
+                val bmp = MediaDecodeEngine.extractThumbnail(
+                    context = getApplication(),
+                    uri = Uri.parse(asset.info.uri),
+                    timeMs = clip.sourceStartMs,
+                )
+                if (bmp != null) {
+                    _uiState.update { state ->
+                        state.copy(clipThumbnails = state.clipThumbnails + (clip.id to bmp))
+                    }
+                }
+            }
         }
     }
 

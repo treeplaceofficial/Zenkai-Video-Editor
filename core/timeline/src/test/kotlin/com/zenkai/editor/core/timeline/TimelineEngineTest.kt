@@ -85,4 +85,32 @@ class TimelineEngineTest {
         val redone = history.redo()
         assertEquals(t1, redone)
     }
+
+    @Test
+    fun textOverlaySpeedColorAndTransformUpdateNonDestructively() {
+        var timeline = baseTimeline()
+        timeline = TimelineEngine.addTextClip(timeline, "Headshot!", startMs = 2_000L, durationMs = 3_000L, clipId = "txt1")
+        assertEquals(1, timeline.activeTextClipsAt(3_500L).size)
+        assertEquals(0, timeline.activeTextClipsAt(6_000L).size)
+
+        timeline = TimelineEngine.setClipSpeed(timeline, "c1", speed = 2.0, rippleFollowingClips = true)
+        val (_, c1) = timeline.findClip("c1")!!
+        val (_, c2) = timeline.findClip("c2")!!
+        assertEquals(5_000L, c1.timelineDurationMs)
+        assertEquals(5_000L, c2.timelineStartMs)
+
+        timeline = TimelineEngine.setClipColorGrade(
+            timeline,
+            "c1",
+            ColorGrade(preset = ColorPreset.CINEMA, contrast = 0.2f),
+        )
+        timeline = TimelineEngine.setClipTransform(
+            timeline,
+            "c1",
+            Transform2D(scaleX = 1.5f, scaleY = 1.5f, rotationDegrees = 90f),
+        )
+        val (_, updatedC1) = timeline.findClip("c1")!!
+        assertEquals(ColorPreset.CINEMA, updatedC1.colorGrade.preset)
+        assertEquals(90f, updatedC1.transform.rotationDegrees, 0.001f)
+    }
 }

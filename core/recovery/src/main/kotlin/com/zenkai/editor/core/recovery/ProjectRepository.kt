@@ -112,7 +112,7 @@ class ProjectRepository(private val projectsRootDir: File) {
 
         for (track in project.timeline.tracks) {
             for (clip in track.clips) {
-                if (clip.assetId !in assetIds) {
+                if (!clip.isTextClip && clip.assetId !in assetIds) {
                     orphanedClips += clip.id
                     warnings += "Clip '${clip.label}' references missing assetId=${clip.assetId}"
                 }

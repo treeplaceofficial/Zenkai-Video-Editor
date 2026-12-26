@@ -150,8 +150,18 @@ class TimelinePreviewEngine(context: Context) {
     fun updatePosition() {
         val index = player.currentMediaItemIndex
         val clip = indexedClips.getOrNull(index)
+        if (clip != null) {
+            val targetSpeed = clip.speed.toFloat().coerceIn(0.25f, 4.0f)
+            if (kotlin.math.abs(player.playbackParameters.speed - targetSpeed) > 0.01f) {
+                player.setPlaybackSpeed(targetSpeed)
+            }
+            val targetVol = if (clip.isMuted) 0f else clip.volume.coerceIn(0f, 1f)
+            if (kotlin.math.abs(player.volume - targetVol) > 0.01f) {
+                player.volume = targetVol
+            }
+        }
         val pos = if (clip != null) {
-            (clip.timelineStartMs + player.currentPosition.coerceAtLeast(0L))
+            (clip.timelineStartMs + (player.currentPosition.coerceAtLeast(0L) / clip.speed).toLong())
                 .coerceAtMost(_state.value.totalDurationMs)
         } else {
             0L

@@ -24,6 +24,40 @@ enum class EasingType {
 }
 
 @Serializable
+enum class ColorPreset {
+    NONE,
+    VIVID,
+    CINEMA,
+    MONOCHROME,
+    WARM,
+    COOL,
+}
+
+@Serializable
+data class ColorGrade(
+    val preset: ColorPreset = ColorPreset.NONE,
+    val brightness: Float = 0f,   // -1.0 .. 1.0
+    val contrast: Float = 0f,     // -1.0 .. 1.0
+    val saturation: Float = 0f,   // -1.0 .. 1.0
+) {
+    val isIdentity: Boolean
+        get() = preset == ColorPreset.NONE &&
+            brightness == 0f &&
+            contrast == 0f &&
+            saturation == 0f
+}
+
+@Serializable
+data class TextOverlayConfig(
+    val text: String,
+    val fontSizeSp: Float = 28f,
+    val colorArgb: Long = 0xFFFFFFFFL,
+    val backgroundColorArgb: Long = 0x80000000L,
+    val offsetX: Float = 0f, // -1.0 .. 1.0 (normalized)
+    val offsetY: Float = 0.72f, // -1.0 .. 1.0 (normalized, bottom-third default)
+)
+
+@Serializable
 data class Keyframe(
     val id: String,
     val timeMs: Long,
@@ -40,7 +74,15 @@ data class Transform2D(
     val scaleY: Float = 1f,
     val rotationDegrees: Float = 0f,
     val opacity: Float = 1f,
-)
+) {
+    val isIdentity: Boolean
+        get() = positionX == 0f &&
+            positionY == 0f &&
+            scaleX == 1f &&
+            scaleY == 1f &&
+            rotationDegrees == 0f &&
+            opacity == 1f
+}
 
 @Serializable
 data class TimelineMarker(
@@ -54,6 +96,7 @@ data class TimelineMarker(
  * Non-destructive clip on a timeline track.
  * [sourceStartMs] and [sourceEndMs] define the trimmed slice inside the original media asset,
  * while [timelineStartMs] places that slice on the composition timeline.
+ * For generator clips (e.g. TEXT tracks), [assetId] is empty and [textOverlay] holds the payload.
  */
 @Serializable
 data class TimelineClip(
@@ -67,6 +110,8 @@ data class TimelineClip(
     val volume: Float = 1.0f,
     val isMuted: Boolean = false,
     val transform: Transform2D = Transform2D(),
+    val colorGrade: ColorGrade = ColorGrade(),
+    val textOverlay: TextOverlayConfig? = null,
     val keyframes: List<Keyframe> = emptyList(),
 ) {
     init {
@@ -84,6 +129,9 @@ data class TimelineClip(
 
     val timelineEndMs: Long
         get() = timelineStartMs + timelineDurationMs
+
+    val isTextClip: Boolean
+        get() = textOverlay != null
 }
 
 @Serializable
@@ -116,4 +164,10 @@ data class Timeline(
         }
         return null
     }
+
+    fun activeTextClipsAt(timeMs: Long): List<TimelineClip> =
+        tracks
+            .filter { it.type == TrackType.TEXT && it.isVisible }
+            .flatMap { it.clips }
+            .filter { it.isTextClip && timeMs in it.timelineStartMs..it.timelineEndMs }
 }

@@ -51,6 +51,42 @@ object TimelineEngine {
         }
     }
 
+    fun addTextClip(
+        timeline: Timeline,
+        text: String,
+        startMs: Long,
+        durationMs: Long = 3_000L,
+        colorArgb: Long = 0xFFFFFFFFL,
+        clipId: String = UUID.randomUUID().toString(),
+    ): Timeline {
+        require(text.isNotBlank()) { "Text overlay cannot be blank" }
+        require(durationMs >= MIN_CLIP_DURATION_MS) { "Text duration must be at least ${MIN_CLIP_DURATION_MS}ms" }
+
+        var working = timeline
+        val textTrack = working.tracks.firstOrNull { it.type == TrackType.TEXT }
+            ?: run {
+                working = addTrack(working, TrackType.TEXT, name = "Text 1")
+                working.tracks.last()
+            }
+        require(!textTrack.isLocked) { "Text track is locked" }
+
+        val clip = TimelineClip(
+            id = clipId,
+            assetId = "",
+            label = text.trim().take(24),
+            timelineStartMs = startMs.coerceAtLeast(0L),
+            sourceStartMs = 0L,
+            sourceEndMs = durationMs,
+            textOverlay = TextOverlayConfig(
+                text = text.trim(),
+                colorArgb = colorArgb,
+            ),
+        )
+        return updateTrack(working, textTrack.id) { current ->
+            current.copy(clips = (current.clips + clip).sortedBy { it.timelineStartMs })
+        }
+    }
+
     /**
      * Splits a clip at [splitTimelineMs] into two non-destructive adjacent clips.
      */
@@ -190,12 +226,58 @@ object TimelineEngine {
             ?: throw IllegalArgumentException("Clip not found: $clipId")
         require(!track.isLocked) { "Track is locked: ${track.id}" }
         val clampedVol = volume.coerceIn(0f, 2f)
+        return updateClip(timeline, track.id, clipId) {
+            it.copy(volume = clampedVol, isMuted = isMuted)
+        }
+    }
+
+    fun setClipSpeed(
+        timeline: Timeline,
+        clipId: String,
+        speed: Double,
+        rippleFollowingClips: Boolean = true,
+    ): Timeline {
+        val (track, clip) = timeline.findClip(clipId)
+            ?: throw IllegalArgumentException("Clip not found: $clipId")
+        require(!track.isLocked) { "Track is locked: ${track.id}" }
+        val clampedSpeed = speed.coerceIn(0.25, 4.0)
+        val oldEnd = clip.timelineEndMs
+        val updatedClip = clip.copy(speed = clampedSpeed)
+        val deltaEnd = updatedClip.timelineEndMs - oldEnd
+
         return updateTrack(timeline, track.id) { current ->
-            current.copy(
-                clips = current.clips.map {
-                    if (it.id == clipId) it.copy(volume = clampedVol, isMuted = isMuted) else it
-                },
-            )
+            val updated = current.clips.map { c ->
+                when {
+                    c.id == clipId -> updatedClip
+                    rippleFollowingClips && c.timelineStartMs >= oldEnd ->
+                        c.copy(timelineStartMs = (c.timelineStartMs + deltaEnd).coerceAtLeast(0L))
+                    else -> c
+                }
+            }.sortedBy { it.timelineStartMs }
+            current.copy(clips = updated)
+        }
+    }
+
+    fun setClipTransform(timeline: Timeline, clipId: String, transform: Transform2D): Timeline {
+        val (track, _) = timeline.findClip(clipId)
+            ?: throw IllegalArgumentException("Clip not found: $clipId")
+        require(!track.isLocked) { "Track is locked: ${track.id}" }
+        return updateClip(timeline, track.id, clipId) { it.copy(transform = transform) }
+    }
+
+    fun setClipColorGrade(timeline: Timeline, clipId: String, colorGrade: ColorGrade): Timeline {
+        val (track, _) = timeline.findClip(clipId)
+            ?: throw IllegalArgumentException("Clip not found: $clipId")
+        require(!track.isLocked) { "Track is locked: ${track.id}" }
+        return updateClip(timeline, track.id, clipId) { it.copy(colorGrade = colorGrade) }
+    }
+
+    fun updateTextClip(timeline: Timeline, clipId: String, config: TextOverlayConfig): Timeline {
+        val (track, _) = timeline.findClip(clipId)
+            ?: throw IllegalArgumentException("Clip not found: $clipId")
+        require(!track.isLocked) { "Track is locked: ${track.id}" }
+        return updateClip(timeline, track.id, clipId) {
+            it.copy(label = config.text.trim().take(24), textOverlay = config)
         }
     }
 
@@ -229,6 +311,15 @@ object TimelineEngine {
         }
         val nearest = candidates.minByOrNull { kotlin.math.abs(it - timeMs) } ?: return timeMs
         return if (kotlin.math.abs(nearest - timeMs) <= thresholdMs) nearest else timeMs
+    }
+
+    private fun updateClip(
+        timeline: Timeline,
+        trackId: String,
+        clipId: String,
+        transform: (TimelineClip) -> TimelineClip,
+    ): Timeline = updateTrack(timeline, trackId) { current ->
+        current.copy(clips = current.clips.map { if (it.id == clipId) transform(it) else it })
     }
 
     private fun updateTrack(

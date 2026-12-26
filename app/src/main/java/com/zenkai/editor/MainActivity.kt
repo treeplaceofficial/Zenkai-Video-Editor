@@ -63,12 +63,18 @@ class MainActivity : ComponentActivity() {
                         onImportClick = {
                             importLauncher.launch(arrayOf("video/*", "audio/*", "image/*"))
                         },
+                        onAddTextOverlay = { text, durationMs ->
+                            viewModel.addTextOverlayAtPlayhead(text, durationMs)
+                        },
                         onTogglePlayPause = viewModel.previewEngine::togglePlayPause,
                         onSeek = viewModel.previewEngine::seekToTimelineMs,
                         onSelectClip = viewModel::selectClip,
                         onSplitClip = viewModel::splitSelectedClipAtPlayhead,
                         onTrimStart = { delta -> viewModel.trimSelectedClip(deltaStartMs = delta) },
                         onTrimEnd = { delta -> viewModel.trimSelectedClip(deltaEndMs = delta) },
+                        onSetClipSpeed = viewModel::setSelectedClipSpeed,
+                        onSetClipTransform = viewModel::setSelectedClipTransform,
+                        onSetClipColorGrade = viewModel::setSelectedClipColorGrade,
                         onToggleMuteClip = viewModel::toggleMuteSelectedClip,
                         onDeleteClip = viewModel::deleteSelectedClip,
                         onAddMarker = viewModel::addMarkerAtPlayhead,
