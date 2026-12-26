@@ -28,7 +28,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,10 +46,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.zenkai.editor.BuildConfig
 import com.zenkai.editor.EditorUiState
+import com.zenkai.editor.core.project.AspectRatioPreset
 import com.zenkai.editor.core.project.ProjectSettings
 import com.zenkai.editor.core.recovery.ProjectSummary
 import com.zenkai.editor.formatTimecode
@@ -62,6 +64,9 @@ import com.zenkai.editor.ui.theme.ZenkaiSuccess
 import com.zenkai.editor.ui.theme.ZenkaiSurface
 import com.zenkai.editor.ui.theme.ZenkaiSurfaceElevated
 import com.zenkai.editor.ui.theme.ZenkaiWarning
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -81,16 +86,20 @@ fun ProjectsHubScreen(
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = ZenkaiBg),
                 title = {
-                    Column {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Text(
-                            text = "ZENKAI STUDIO",
+                            text = "ZENKAI",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
                         )
                         Text(
-                            text = "Video Editor v${BuildConfig.VERSION_NAME} • Offline-First",
+                            text = "v${BuildConfig.VERSION_NAME}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = ZenkaiAccent,
                         )
                     }
                 },
@@ -99,20 +108,11 @@ fun ProjectsHubScreen(
                         Icon(
                             imageVector = Icons.Default.Memory,
                             contentDescription = "Device Capabilities",
-                            tint = MaterialTheme.colorScheme.onSurface,
+                            tint = Color(0xFFD4D4D8),
                         )
                     }
                 },
             )
-        },
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = { showCreateDialog = true },
-                containerColor = ZenkaiAccent,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "New Project")
-            }
         },
     ) { padding ->
         Column(
@@ -121,13 +121,72 @@ fun ProjectsHubScreen(
                 .padding(padding)
                 .padding(horizontal = 16.dp),
         ) {
-            uiState.deviceProfile?.let { profile ->
-                DeviceSummaryBanner(
-                    profile = profile,
-                    onClick = { showDeviceDiagnostics = true },
-                )
-                Spacer(Modifier.height(16.dp))
+            // Hero Action Row (inspired by clean dark Create New + Device Studio cards)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1.45f)
+                        .height(104.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xFFF4F4F5))
+                        .clickable { showCreateDialog = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "Create New",
+                            tint = Color(0xFF0B0B0C),
+                            modifier = Modifier.size(30.dp),
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Create New",
+                            color = Color(0xFF0B0B0C),
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(104.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(ZenkaiSurfaceElevated)
+                        .border(1.dp, ZenkaiBorder, RoundedCornerShape(18.dp))
+                        .clickable { showDeviceDiagnostics = true }
+                        .padding(12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            imageVector = Icons.Default.Memory,
+                            contentDescription = "Device Engine",
+                            tint = ZenkaiAccent,
+                            modifier = Modifier.size(24.dp),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = uiState.deviceProfile?.performanceTier?.name ?: "Profiler",
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                        )
+                        Text(
+                            text = if (uiState.deviceProfile?.supports4kExport == true) "4K HW Ready" else "1080p Studio",
+                            color = Color(0xFFA1A1AA),
+                            fontSize = 10.sp,
+                        )
+                    }
+                }
             }
+
+            Spacer(Modifier.height(20.dp))
 
             if (uiState.projects.isEmpty()) {
                 Box(
@@ -138,39 +197,30 @@ fun ProjectsHubScreen(
                         Icon(
                             imageVector = Icons.Default.MovieCreation,
                             contentDescription = null,
-                            modifier = Modifier.size(48.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(44.dp),
+                            tint = Color(0xFF52525B),
                         )
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(10.dp))
                         Text(
                             text = "No projects yet",
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Create a non-destructive project or share a recording from Zenkai Screen Recorder.",
+                            text = "Tap Create New or share a recording from Zenkai Screen Recorder.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Spacer(Modifier.height(16.dp))
-                        Button(
-                            onClick = { showCreateDialog = true },
-                            colors = ButtonDefaults.buttonColors(containerColor = ZenkaiAccent),
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("New Project")
-                        }
                     }
                 }
             } else {
                 Text(
-                    text = "PROJECTS (${uiState.projects.size})",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = "Recent Projects (${uiState.projects.size})",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color(0xFFD4D4D8),
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize(),
@@ -232,57 +282,40 @@ fun ProjectsHubScreen(
 }
 
 @Composable
-private fun DeviceSummaryBanner(
-    profile: DeviceCapabilityProfile,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(ZenkaiSurface)
-            .border(1.dp, ZenkaiBorder, RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "${profile.manufacturer} ${profile.model} • ${profile.performanceTier.name}",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                text = "RAM ${profile.availableRamMb}/${profile.totalRamMb} MB • 4K HW: ${if (profile.supports4kExport) "Yes" else "No"} • Thermal: ${profile.thermalState.name}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Text(
-            text = "Details",
-            style = MaterialTheme.typography.labelMedium,
-            color = ZenkaiAccent,
-        )
-    }
-}
-
-@Composable
 private fun ProjectRow(
     summary: ProjectSummary,
     onClick: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val dateLabel = remember(summary.updatedAtEpochMs) {
+        SimpleDateFormat("yyyy.MM.dd  HH:mm", Locale.getDefault()).format(Date(summary.updatedAtEpochMs))
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(ZenkaiSurface)
-            .border(1.dp, ZenkaiBorder, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(14.dp),
+            .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(ZenkaiSurfaceElevated)
+                .border(1.dp, ZenkaiBorder, RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Default.MovieCreation,
+                contentDescription = null,
+                tint = ZenkaiAccent,
+                modifier = Modifier.size(26.dp),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -299,18 +332,24 @@ private fun ProjectRow(
                     )
                 }
             }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = dateLabel,
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFF71717A),
+            )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "${summary.clipCount} clip(s) • ${formatTimecode(summary.durationMs)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = "${formatTimecode(summary.durationMs)}  |  ${summary.clipCount} clip(s)",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFFA1A1AA),
             )
         }
         IconButton(onClick = onDelete) {
             Icon(
                 imageVector = Icons.Default.DeleteOutline,
                 contentDescription = "Delete Project",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = Color(0xFF71717A),
             )
         }
     }
@@ -322,13 +361,17 @@ private fun CreateProjectDialog(
     onDismiss: () -> Unit,
     onCreate: (String, ProjectSettings) -> Unit,
 ) {
-    var name by remember { mutableStateOf("New Edit") }
-    var preset by remember { mutableStateOf(0) } // 0=1080p30, 1=1080p60, 2=4K30
+    val defaultName = remember {
+        SimpleDateFormat("yyyyMMdd_HHmm", Locale.getDefault()).format(Date())
+    }
+    var name by remember { mutableStateOf(defaultName) }
+    var aspectRatio by remember { mutableStateOf(AspectRatioPreset.RATIO_16_9) }
+    var fps by remember { mutableStateOf(30.0) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = ZenkaiSurface,
-        title = { Text("New Project") },
+        title = { Text("Create New Project") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
@@ -339,37 +382,44 @@ private fun CreateProjectDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
-                    text = "Timeline Profile",
+                    text = "Aspect Ratio",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AspectRatioPreset.entries.forEach { preset ->
+                        FilterChip(
+                            selected = aspectRatio == preset,
+                            onClick = { aspectRatio = preset },
+                            label = { Text(preset.label) },
+                        )
+                    }
+                }
+                Text(
+                    text = "Frame Rate${if (supports4k) " • 4K HW Supported" else ""}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = preset == 0,
-                        onClick = { preset = 0 },
-                        label = { Text("1080p 30") },
-                    )
-                    FilterChip(
-                        selected = preset == 1,
-                        onClick = { preset = 1 },
-                        label = { Text("1080p 60") },
-                    )
-                    FilterChip(
-                        selected = preset == 2,
-                        onClick = { preset = 2 },
-                        label = { Text(if (supports4k) "4K 30" else "4K (SW)") },
-                    )
+                    listOf(24.0, 30.0, 60.0).forEach { rate ->
+                        FilterChip(
+                            selected = fps == rate,
+                            onClick = { fps = rate },
+                            label = { Text("${rate.toInt()} fps") },
+                        )
+                    }
                 }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    val settings = when (preset) {
-                        1 -> ProjectSettings(width = 1920, height = 1080, frameRate = 60.0)
-                        2 -> ProjectSettings(width = 3840, height = 2160, frameRate = 30.0)
-                        else -> ProjectSettings(width = 1920, height = 1080, frameRate = 30.0)
-                    }
+                    val settings = ProjectSettings(
+                        width = aspectRatio.width,
+                        height = aspectRatio.height,
+                        frameRate = fps,
+                        aspectRatio = aspectRatio,
+                    )
                     onCreate(name, settings)
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = ZenkaiAccent),
@@ -400,7 +450,7 @@ private fun DeviceCapabilitiesDialog(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = "CPU cores: ${profile.cpuCores} • Storage free: ${profile.availableStorageMb} MB • HDR10: ${if (profile.supportsHdr10Pipeline) "Supported" else "SDR Only"}",
+                    text = "CPU cores: ${profile.cpuCores} • RAM: ${profile.availableRamMb}/${profile.totalRamMb} MB • Storage free: ${profile.availableStorageMb} MB • HDR10: ${if (profile.supportsHdr10Pipeline) "Supported" else "SDR Only"}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

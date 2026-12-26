@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,11 +44,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -68,10 +69,21 @@ import com.zenkai.editor.ui.theme.ZenkaiWarning
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+fun formatTimecodeMillis(ms: Long): String {
+    val safe = ms.coerceAtLeast(0L)
+    val totalSeconds = safe / 1000L
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    val millis = safe % 1000L
+    return "%02d:%02d.%03d".format(minutes, seconds, millis)
+}
+
 /**
- * CapCut / VN / KineMaster-style multi-track timeline with a FIXED CENTER PLAYHEAD.
- * Scrolling horizontally moves the tracks underneath the center line and scrubs the video live.
- * Selected clips expose draggable left/right trim handles directly on the timeline.
+ * High-precision KineMaster / VN / CapCut-style multi-track timeline:
+ * - Fixed center crimson playhead needle with floating crimson `00:00.000` timecode pill
+ * - Floating white total-duration pill at top-right of ruler
+ * - Synchronized horizontal scrolling + pinch-to-zoom gesture
+ * - Multi-frame video filmstrips with draggable left/right trim handles
  */
 @Composable
 fun StudioTimelineCanvas(
@@ -81,6 +93,7 @@ fun StudioTimelineCanvas(
     selectedClipId: String?,
     clipFilmstrips: Map<String, List<Bitmap>>,
     dpPerSecond: Float,
+    onZoomChange: (Float) -> Unit = {},
     onSeek: (Long) -> Unit,
     onSelectClip: (String?) -> Unit,
     onTrimClipStart: (String, Long) -> Unit,
@@ -98,7 +111,6 @@ fun StudioTimelineCanvas(
     val totalDurationMs = timeline.durationMs.coerceAtLeast(10_000L)
     val contentWidthDp = ((totalDurationMs / 1000f) * dpPerSecond).dp + 120.dp
 
-    // Sync scroll position when playing or when position changes externally
     LaunchedEffect(positionMs, isPlaying, dpPerSecond) {
         val targetPx = (positionMs * pxPerMs).roundToInt().coerceAtLeast(0)
         if (!scrollState.isScrollInProgress && kotlin.math.abs(scrollState.value - targetPx) > 3) {
@@ -106,7 +118,6 @@ fun StudioTimelineCanvas(
         }
     }
 
-    // Scrub video when user drags the timeline horizontally under the center playhead
     LaunchedEffect(scrollState.value, scrollState.isScrollInProgress) {
         if (scrollState.isScrollInProgress && timeline.durationMs > 0L) {
             val newMs = (scrollState.value / pxPerMs).toLong().coerceIn(0L, timeline.durationMs)
@@ -117,7 +128,14 @@ fun StudioTimelineCanvas(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .background(ZenkaiBg),
+            .background(Color(0xFF0E0E11))
+            .pointerInput(dpPerSecond) {
+                detectTransformGestures { _, _, zoom, _ ->
+                    if (kotlin.math.abs(zoom - 1f) > 0.02f) {
+                        onZoomChange((dpPerSecond * zoom).coerceIn(24f, 130f))
+                    }
+                }
+            },
     ) {
         val halfViewportDp = maxWidth / 2
 
@@ -136,21 +154,35 @@ fun StudioTimelineCanvas(
                     .horizontalScroll(scrollState),
             ) {
                 Row {
-                    // Left half-screen lead-in so t=0 aligns with center playhead
                     Spacer(Modifier.width(halfViewportDp))
 
                     Column(
                         modifier = Modifier.width(contentWidthDp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        // 1. Precision Time Ruler
+                        // 1. Minimalist Dot & Second Time Ruler
                         TimelineRuler(
                             totalDurationMs = totalDurationMs,
                             dpPerSecond = dpPerSecond,
                             markers = timeline.markers,
                         )
 
-                        // 2. Text / Overlay Track(s)
+                        // 2. Primary Video Filmstrip Track(s)
+                        videoTracks.forEachIndexed { idx, track ->
+                            VideoTrackLane(
+                                track = track,
+                                dpPerSecond = dpPerSecond,
+                                selectedClipId = selectedClipId,
+                                clipFilmstrips = clipFilmstrips,
+                                showTrailingAddButton = idx == 0,
+                                onSelectClip = onSelectClip,
+                                onTrimStart = onTrimClipStart,
+                                onTrimEnd = onTrimClipEnd,
+                                onAddVideoClick = onAddVideoClick,
+                            )
+                        }
+
+                        // 3. Text / Overlay Track(s)
                         if (textTracks.any { it.clips.isNotEmpty() }) {
                             textTracks.forEach { track ->
                                 OverlayTrackLane(
@@ -165,24 +197,9 @@ fun StudioTimelineCanvas(
                         } else {
                             QuickAddLanePill(
                                 icon = Icons.Default.Title,
-                                label = "+ Tap to add Text / Subtitles",
+                                label = "+ Add Text / Layer",
                                 tint = Color(0xFF60A5FA),
                                 onClick = onAddTextClick,
-                            )
-                        }
-
-                        // 3. Primary Video Filmstrip Track(s)
-                        videoTracks.forEachIndexed { idx, track ->
-                            VideoTrackLane(
-                                track = track,
-                                dpPerSecond = dpPerSecond,
-                                selectedClipId = selectedClipId,
-                                clipFilmstrips = clipFilmstrips,
-                                showTrailingAddButton = idx == 0,
-                                onSelectClip = onSelectClip,
-                                onTrimStart = onTrimClipStart,
-                                onTrimEnd = onTrimClipEnd,
-                                onAddVideoClick = onAddVideoClick,
                             )
                         }
 
@@ -210,39 +227,57 @@ fun StudioTimelineCanvas(
                         Spacer(Modifier.height(16.dp))
                     }
 
-                    // Right half-screen lead-out so end of timeline aligns with center playhead
                     Spacer(Modifier.width(halfViewportDp))
                 }
             }
         }
 
-        // Fixed Center Playhead Line (VN / CapCut / KineMaster signature element)
-        Box(
+        // Fixed Center Crimson Playhead Line + Crimson Timecode Pill (KineMaster signature!)
+        Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .fillMaxHeight()
-                .width(14.dp),
-            contentAlignment = Alignment.TopCenter,
+                .fillMaxHeight(),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val centerX = size.width / 2f
-                // Top playhead diamond cap
-                val diamond = Path().apply {
-                    moveTo(centerX, 0f)
-                    lineTo(centerX + 6.dp.toPx(), 7.dp.toPx())
-                    lineTo(centerX, 14.dp.toPx())
-                    lineTo(centerX - 6.dp.toPx(), 7.dp.toPx())
-                    close()
-                }
-                drawPath(diamond, color = Color.White)
-                // Vertical playhead needle
-                drawLine(
+            Box(
+                modifier = Modifier
+                    .padding(top = 3.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFFE53935))
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    text = formatTimecodeMillis(positionMs),
                     color = Color.White,
-                    start = Offset(centerX, 12.dp.toPx()),
-                    end = Offset(centerX, size.height),
-                    strokeWidth = 2.dp.toPx(),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
                 )
             }
+            Box(
+                modifier = Modifier
+                    .width(2.dp)
+                    .weight(1f)
+                    .background(Color(0xFFE53935)),
+            )
+        }
+
+        // Total Duration White Pill (top-right of ruler)
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 3.dp, end = 8.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.White)
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+        ) {
+            Text(
+                text = formatTimecodeMillis(timeline.durationMs),
+                color = Color(0xFF0B0B0C),
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+            )
         }
     }
 }
@@ -254,41 +289,42 @@ private fun TimelineRuler(
     markers: List<TimelineMarker>,
 ) {
     val totalSeconds = ((totalDurationMs / 1000L) + 2L).toInt()
-    val stepSec = if (dpPerSecond < 40f) 2 else 1
+    val stepSec = if (dpPerSecond < 44f) 2 else 1
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(24.dp),
+            .height(26.dp),
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val pxPerSec = dpPerSecond.dp.toPx()
+            val midY = size.height * 0.55f
             for (s in 0..totalSeconds) {
                 val x = s * pxPerSec
-                val isMajor = s % stepSec == 0
-                drawLine(
-                    color = if (isMajor) Color(0xFF71717A) else Color(0xFF3F3F46),
-                    start = Offset(x, if (isMajor) 12.dp.toPx() else 17.dp.toPx()),
-                    end = Offset(x, size.height),
-                    strokeWidth = 1.dp.toPx(),
-                )
+                if (s % stepSec != 0) {
+                    drawCircle(
+                        color = Color(0xFF52525B),
+                        radius = 1.6.dp.toPx(),
+                        center = Offset(x, midY),
+                    )
+                }
             }
             markers.forEach { m ->
                 val mx = (m.timeMs / 1000f) * pxPerSec
                 drawCircle(
                     color = ZenkaiWarning,
                     radius = 3.5.dp.toPx(),
-                    center = Offset(mx, 18.dp.toPx()),
+                    center = Offset(mx, size.height - 4.dp.toPx()),
                 )
             }
         }
-        // Major second labels
         for (s in 0..totalSeconds step stepSec) {
             Text(
                 text = "%02d:%02d".format(s / 60, s % 60),
                 color = Color(0xFF71717A),
+                fontFamily = FontFamily.Monospace,
                 fontSize = 9.sp,
-                modifier = Modifier.offset(x = (s * dpPerSecond).dp + 2.dp, y = 0.dp),
+                modifier = Modifier.offset(x = (s * dpPerSecond).dp + 2.dp, y = 6.dp),
             )
         }
     }
@@ -380,7 +416,7 @@ private fun FilmstripClipView(
             .background(ZenkaiSurfaceElevated)
             .border(
                 width = if (isSelected) 2.5.dp else 1.dp,
-                color = if (isSelected) Color.White else ZenkaiBorder,
+                color = if (isSelected) Color(0xFFFACC15) else ZenkaiBorder,
                 shape = RoundedCornerShape(8.dp),
             )
             .clickable(onClick = onClick),
@@ -401,11 +437,10 @@ private fun FilmstripClipView(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0x660B0B0C)),
+                    .background(Color(0x550B0B0C)),
             )
         }
 
-        // Clip label & status pills
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -435,18 +470,9 @@ private fun FilmstripClipView(
             )
         }
 
-        // Draggable Left & Right Trim Handles (CapCut / VN style)
         if (isSelected) {
-            TrimHandle(
-                alignment = Alignment.CenterStart,
-                pxPerMs = pxPerMs,
-                onDeltaMs = onTrimStartDelta,
-            )
-            TrimHandle(
-                alignment = Alignment.CenterEnd,
-                pxPerMs = pxPerMs,
-                onDeltaMs = onTrimEndDelta,
-            )
+            TrimHandle(Alignment.CenterStart, pxPerMs, onTrimStartDelta)
+            TrimHandle(Alignment.CenterEnd, pxPerMs, onTrimEndDelta)
         }
     }
 }
@@ -463,7 +489,7 @@ private fun androidx.compose.foundation.layout.BoxScope.TrimHandle(
             .align(alignment)
             .width(14.dp)
             .fillMaxHeight()
-            .background(ZenkaiAccent)
+            .background(Color(0xFFFACC15))
             .pointerInput(pxPerMs) {
                 detectHorizontalDragGestures(
                     onDragEnd = {
@@ -487,7 +513,7 @@ private fun androidx.compose.foundation.layout.BoxScope.TrimHandle(
                 .width(2.dp)
                 .height(20.dp)
                 .clip(RoundedCornerShape(1.dp))
-                .background(Color.White),
+                .background(Color(0xFF0B0B0C)),
         )
     }
 }
@@ -523,7 +549,7 @@ private fun OverlayTrackLane(
                     .background(if (isSelected) Color(0xFF2563EB) else Color(0xFF1E3A5F))
                     .border(
                         width = if (isSelected) 2.dp else 1.dp,
-                        color = if (isSelected) Color.White else Color(0xFF3B82F6),
+                        color = if (isSelected) Color(0xFFFACC15) else Color(0xFF3B82F6),
                         shape = RoundedCornerShape(6.dp),
                     )
                     .clickable { onSelectClip(if (isSelected) null else clip.id) },
@@ -579,12 +605,11 @@ private fun AudioTrackLane(
                     .background(if (isSelected) Color(0xFF065F46) else Color(0xFF064E3B))
                     .border(
                         width = if (isSelected) 2.dp else 1.dp,
-                        color = if (isSelected) Color.White else Color(0xFF10B981),
+                        color = if (isSelected) Color(0xFFFACC15) else Color(0xFF10B981),
                         shape = RoundedCornerShape(6.dp),
                     )
                     .clickable { onSelectClip(if (isSelected) null else clip.id) },
             ) {
-                // Stylized waveform visualization
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val bars = (size.width / 5.dp.toPx()).toInt().coerceAtLeast(4)
                     val step = size.width / bars
@@ -629,7 +654,7 @@ private fun QuickAddLanePill(
 ) {
     Row(
         modifier = Modifier
-            .width(210.dp)
+            .width(196.dp)
             .height(28.dp)
             .clip(RoundedCornerShape(6.dp))
             .background(ZenkaiSurface)

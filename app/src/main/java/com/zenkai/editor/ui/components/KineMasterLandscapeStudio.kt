@@ -35,18 +35,18 @@ import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.CropRotate
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FileUpload
-import androidx.compose.material.icons.filled.FirstPage
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.Title
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.UnfoldLess
 import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material.icons.filled.VideoLibrary
-import androidx.compose.material.icons.filled.ZoomIn
-import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,10 +55,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -74,7 +74,6 @@ import com.zenkai.editor.core.project.ZenkaiProject
 import com.zenkai.editor.core.timeline.ColorGrade
 import com.zenkai.editor.core.timeline.TimelineClip
 import com.zenkai.editor.core.timeline.Transform2D
-import com.zenkai.editor.formatTimecode
 import com.zenkai.editor.ui.theme.ZenkaiAccent
 import com.zenkai.editor.ui.theme.ZenkaiBg
 import com.zenkai.editor.ui.theme.ZenkaiBorder
@@ -88,11 +87,13 @@ enum class StudioOrientationMode(val shortLabel: String) {
 }
 
 /**
- * KineMaster-inspired 4-zone Landscape Studio workspace:
- * 1. Left Action Rail (Back, Undo/Redo, Orientation, Expand Timeline, Jump Start, Marker)
- * 2. Center Preview Viewport (with live Aspect Ratio canvas, Transforms, Text Overlays)
- * 3. Right Studio Panel (Radial Media Wheel when idle, Contextual Clip Inspector when selected)
- * 4. Full-Width Bottom Multi-Track Timeline (expandable to 72% height for heavy layer work)
+ * Refined KineMaster-inspired Landscape Studio:
+ * - Upper Left Rail: Back, Undo, Redo, Rotate/Lock, Quality
+ * - Upper Center: Maximum-size Video Preview Canvas
+ * - Upper Right: Circular Export top-right, Radial Media Wheel center (with Split/+ hub),
+ *   Ratio bottom-left, and ergonomic Play/Pause button bottom-right under the right thumb
+ * - Lower Left Mini-Rail: Expand Timeline (↕), Jump Start (|<), Jump End (>|)
+ * - Lower Full-Width Timeline: Crimson playhead pill, multi-track filmstrips, pinch-to-zoom
  */
 @Composable
 fun KineMasterLandscapeStudio(
@@ -110,8 +111,7 @@ fun KineMasterLandscapeStudio(
     onBack: () -> Unit,
     onToggleOrientation: () -> Unit,
     onToggleExpandTimeline: () -> Unit,
-    onZoomIn: () -> Unit,
-    onZoomOut: () -> Unit,
+    onZoomChange: (Float) -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onAddMarker: () -> Unit,
@@ -136,7 +136,7 @@ fun KineMasterLandscapeStudio(
     onQualityModeChange: (PreviewQualityMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val topWeight = if (isTimelineExpanded) 0.30f else 0.54f
+    val topWeight = if (isTimelineExpanded) 0.28f else 0.56f
     val bottomWeight = 1f - topWeight
 
     Column(
@@ -144,23 +144,22 @@ fun KineMasterLandscapeStudio(
             .fillMaxSize()
             .background(ZenkaiBg),
     ) {
-        // UPPER STUDIO HALF: Left Rail + Center Preview + Right Radial Wheel / Inspector
+        // UPPER STUDIO HALF
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(topWeight),
         ) {
-            // 1. Left Vertical Action Rail (KineMaster signature left bar)
+            // 1. Upper-Left Vertical Rail
             Column(
                 modifier = Modifier
                     .width(48.dp)
                     .fillMaxHeight()
-                    .background(ZenkaiSurface)
-                    .border(0.5.dp, ZenkaiBorder)
+                    .background(Color(0xFF0E0E11))
                     .verticalScroll(rememberScrollState())
-                    .padding(vertical = 4.dp),
+                    .padding(vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.SpaceEvenly,
             ) {
                 RailIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onClick = onBack)
                 RailIconButton(Icons.AutoMirrored.Filled.Undo, "Undo", enabled = uiState.canUndo, onClick = onUndo)
@@ -168,25 +167,28 @@ fun KineMasterLandscapeStudio(
                 RailIconButton(
                     icon = Icons.Default.ScreenRotation,
                     label = orientationMode.shortLabel,
-                    tint = ZenkaiAccent,
+                    tint = Color(0xFFD4D4D8),
                     onClick = onToggleOrientation,
                 )
+                val nextQuality = when (previewState.qualityMode) {
+                    PreviewQualityMode.AUTO -> PreviewQualityMode.SMOOTH
+                    PreviewQualityMode.SMOOTH -> PreviewQualityMode.SHARP
+                    PreviewQualityMode.SHARP -> PreviewQualityMode.AUTO
+                }
                 RailIconButton(
-                    icon = if (isTimelineExpanded) Icons.Default.UnfoldLess else Icons.Default.UnfoldMore,
-                    label = "Expand",
-                    onClick = onToggleExpandTimeline,
+                    icon = Icons.Default.Tune,
+                    label = previewState.qualityMode.name,
+                    tint = ZenkaiAccent,
+                    onClick = { onQualityModeChange(nextQuality) },
                 )
-                RailIconButton(Icons.Default.FirstPage, "Start", onClick = { onSeek(0L) })
-                RailIconButton(Icons.Default.BookmarkAdd, "Marker", onClick = onAddMarker)
             }
 
-            // 2. Center Preview Stage
+            // 2. Center Maximum-Size Preview Canvas
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .background(Color.Black)
-                    .padding(6.dp),
+                    .background(Color.Black),
                 contentAlignment = Alignment.Center,
             ) {
                 val ratio = project.settings.aspectRatio.ratio
@@ -196,7 +198,6 @@ fun KineMasterLandscapeStudio(
                     modifier = Modifier
                         .fillMaxHeight()
                         .aspectRatio(ratio, matchHeightConstraintsFirst = true)
-                        .clip(RoundedCornerShape(4.dp))
                         .background(Color(0xFF050506)),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -243,131 +244,25 @@ fun KineMasterLandscapeStudio(
 
                     if (project.timeline.durationMs == 0L) {
                         Text(
-                            text = "Tap Media on the wheel to start",
+                            text = "Tap Media to add footage",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
-
-                // Floating compact timecode & quality badge (top-left of preview)
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xAA0B0B0C))
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "${formatTimecode(previewState.positionMs)} / ${formatTimecode(project.timeline.durationMs)}",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        color = Color.White,
-                    )
-                    val nextQuality = when (previewState.qualityMode) {
-                        PreviewQualityMode.AUTO -> PreviewQualityMode.SMOOTH
-                        PreviewQualityMode.SMOOTH -> PreviewQualityMode.SHARP
-                        PreviewQualityMode.SHARP -> PreviewQualityMode.AUTO
-                    }
-                    Text(
-                        text = previewState.qualityMode.name,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = ZenkaiAccent,
-                        modifier = Modifier.clickable { onQualityModeChange(nextQuality) },
-                    )
-                }
-
-                // Floating timeline zoom controls (bottom-right of preview)
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xAA0B0B0C)),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = onZoomOut, modifier = Modifier.size(26.dp)) {
-                        Icon(Icons.Default.ZoomOut, contentDescription = "Zoom Out", modifier = Modifier.size(15.dp))
-                    }
-                    IconButton(onClick = onZoomIn, modifier = Modifier.size(26.dp)) {
-                        Icon(Icons.Default.ZoomIn, contentDescription = "Zoom In", modifier = Modifier.size(15.dp))
-                    }
-                }
             }
 
-            // 3. Right Studio Panel: Radial Media Wheel OR Contextual Clip Inspector
-            Column(
+            // 3. Upper-Right Studio Wheel & Inspector Panel
+            Box(
                 modifier = Modifier
-                    .width(236.dp)
+                    .width(234.dp)
                     .fillMaxHeight()
-                    .background(ZenkaiSurface)
-                    .border(0.5.dp, ZenkaiBorder)
+                    .background(Color(0xFF121215))
                     .padding(horizontal = 10.dp, vertical = 6.dp),
             ) {
-                // Top row: Context title + Export button
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = when {
-                            activeInspector != StudioInspectorTab.NONE -> activeInspector.name
-                            selectedClip != null -> selectedClip.label
-                            else -> project.settings.aspectRatio.label
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (selectedClip != null || activeInspector != StudioInspectorTab.NONE) {
-                        IconButton(
-                            onClick = {
-                                if (activeInspector != StudioInspectorTab.NONE) {
-                                    onOpenInspector(StudioInspectorTab.NONE)
-                                } else {
-                                    onSelectClip(null)
-                                }
-                            },
-                            modifier = Modifier.size(28.dp),
-                        ) {
-                            Icon(Icons.Default.Check, contentDescription = "Done", tint = ZenkaiAccent)
-                        }
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(ZenkaiAccent)
-                                .clickable(onClick = onExportClick)
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Icon(Icons.Default.FileUpload, null, tint = Color.White, modifier = Modifier.size(14.dp))
-                                Text("Export", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-                            }
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(4.dp))
-
-                // Panel Body
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    when {
-                        activeInspector != StudioInspectorTab.NONE -> {
+                when {
+                    activeInspector != StudioInspectorTab.NONE -> {
+                        Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                             StudioInlineInspector(
                                 tab = activeInspector,
                                 selectedClip = selectedClip,
@@ -381,25 +276,110 @@ fun KineMasterLandscapeStudio(
                                 onSelectAspectRatio = onSelectAspectRatio,
                             )
                         }
+                    }
 
-                        selectedClip != null -> {
-                            LandscapeClipToolsGrid(
-                                clip = selectedClip,
-                                onSplit = onSplitClip,
-                                onDuplicate = onDuplicateClip,
-                                onDelete = onDeleteClip,
-                                onOpenInspector = onOpenInspector,
+                    selectedClip != null -> {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = selectedClip.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = { onSelectClip(null) },
+                                    modifier = Modifier.size(28.dp),
+                                ) {
+                                    Icon(Icons.Default.Check, contentDescription = "Done", tint = ZenkaiAccent)
+                                }
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Box(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                                LandscapeClipToolsGrid(
+                                    clip = selectedClip,
+                                    onSplit = onSplitClip,
+                                    onDuplicate = onDuplicateClip,
+                                    onDelete = onDeleteClip,
+                                    onOpenInspector = onOpenInspector,
+                                )
+                            }
+                        }
+                    }
+
+                    else -> {
+                        // Circular White Export button (top-right, exact KineMaster ergonomics)
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(Color.White)
+                                .clickable(onClick = onExportClick),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FileUpload,
+                                contentDescription = "Export",
+                                tint = Color(0xFF0B0B0C),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
 
-                        else -> {
-                            ZenkaiRadialMediaWheel(
-                                isPlaying = previewState.isPlaying,
-                                onMediaClick = onImportVideoClick,
-                                onLayerTextClick = { onOpenInspector(StudioInspectorTab.ADD_TEXT) },
-                                onAudioClick = onImportAudioClick,
-                                onRatioClick = { onOpenInspector(StudioInspectorTab.RATIO) },
-                                onPlayPauseClick = onTogglePlayPause,
+                        // Center Radial Studio Wheel
+                        ZenkaiRadialMediaWheel(
+                            hasClips = project.timeline.durationMs > 0L,
+                            onMediaClick = onImportVideoClick,
+                            onLayerClick = { onOpenInspector(StudioInspectorTab.ADD_TEXT) },
+                            onAudioClick = onImportAudioClick,
+                            onMarkerClick = onAddMarker,
+                            onCenterHubClick = {
+                                if (project.timeline.durationMs > 0L) onSplitClip() else onImportVideoClick()
+                            },
+                            modifier = Modifier.align(Alignment.Center),
+                        )
+
+                        // Bottom-Left: Ratio pill button
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(ZenkaiSurfaceElevated)
+                                .border(1.dp, ZenkaiBorder, CircleShape)
+                                .clickable { onOpenInspector(StudioInspectorTab.RATIO) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = project.settings.aspectRatio.label,
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+
+                        // Bottom-Right: Play / Pause directly under right thumb!
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(ZenkaiSurfaceElevated)
+                                .border(1.dp, ZenkaiBorder, CircleShape)
+                                .clickable(onClick = onTogglePlayPause),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = if (previewState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = if (previewState.isPlaying) "Pause" else "Play",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp),
                             )
                         }
                     }
@@ -407,49 +387,80 @@ fun KineMasterLandscapeStudio(
             }
         }
 
-        // 4. FULL-WIDTH BOTTOM MULTI-TRACK TIMELINE
-        StudioTimelineCanvas(
-            timeline = project.timeline,
-            positionMs = previewState.positionMs,
-            isPlaying = previewState.isPlaying,
-            selectedClipId = uiState.selectedClipId,
-            clipFilmstrips = uiState.clipFilmstrips,
-            dpPerSecond = dpPerSecond,
-            onSeek = onSeek,
-            onSelectClip = onSelectClip,
-            onTrimClipStart = onTrimClipStart,
-            onTrimClipEnd = onTrimClipEnd,
-            onAddVideoClick = onImportVideoClick,
-            onAddAudioClick = onImportAudioClick,
-            onAddTextClick = { onOpenInspector(StudioInspectorTab.ADD_TEXT) },
+        // LOWER FULL-WIDTH TIMELINE WITH LEFT MINI-RAIL (Expand, Jump Start, Jump End)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(bottomWeight),
-        )
+                .weight(bottomWeight)
+                .border(0.5.dp, ZenkaiBorder),
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(48.dp)
+                    .fillMaxHeight()
+                    .background(Color(0xFF0E0E11))
+                    .padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                RailIconButton(
+                    icon = if (isTimelineExpanded) Icons.Default.UnfoldLess else Icons.Default.UnfoldMore,
+                    label = "Expand Timeline",
+                    onClick = onToggleExpandTimeline,
+                )
+                RailIconButton(
+                    icon = Icons.Default.SkipPrevious,
+                    label = "Jump to Start",
+                    onClick = { onSeek(0L) },
+                )
+                RailIconButton(
+                    icon = Icons.Default.SkipNext,
+                    label = "Jump to End",
+                    onClick = { onSeek(project.timeline.durationMs) },
+                )
+            }
+
+            StudioTimelineCanvas(
+                timeline = project.timeline,
+                positionMs = previewState.positionMs,
+                isPlaying = previewState.isPlaying,
+                selectedClipId = uiState.selectedClipId,
+                clipFilmstrips = uiState.clipFilmstrips,
+                dpPerSecond = dpPerSecond,
+                onZoomChange = onZoomChange,
+                onSeek = onSeek,
+                onSelectClip = onSelectClip,
+                onTrimClipStart = onTrimClipStart,
+                onTrimClipEnd = onTrimClipEnd,
+                onAddVideoClick = onImportVideoClick,
+                onAddAudioClick = onImportAudioClick,
+                onAddTextClick = { onOpenInspector(StudioInspectorTab.ADD_TEXT) },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+            )
+        }
     }
 }
 
-/**
- * KineMaster-inspired circular Radial Media Wheel in Zenkai's dark-crimson studio identity.
- */
 @Composable
 private fun ZenkaiRadialMediaWheel(
-    isPlaying: Boolean,
+    hasClips: Boolean,
     onMediaClick: () -> Unit,
-    onLayerTextClick: () -> Unit,
+    onLayerClick: () -> Unit,
     onAudioClick: () -> Unit,
-    onRatioClick: () -> Unit,
-    onPlayPauseClick: () -> Unit,
+    onMarkerClick: () -> Unit,
+    onCenterHubClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(164.dp)
             .clip(CircleShape)
-            .background(ZenkaiSurfaceElevated)
-            .border(1.5.dp, ZenkaiBorder, CircleShape),
+            .background(Color(0xFF1A1A1F))
+            .border(1.dp, ZenkaiBorder, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        // Top: Media
         WheelButton(
             icon = Icons.Default.VideoLibrary,
             label = "Media",
@@ -458,16 +469,14 @@ private fun ZenkaiRadialMediaWheel(
                 .padding(top = 6.dp),
             onClick = onMediaClick,
         )
-        // Left: Layer / Text
         WheelButton(
-            icon = Icons.Default.Title,
+            icon = Icons.Default.Layers,
             label = "Layer",
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .padding(start = 6.dp),
-            onClick = onLayerTextClick,
+            onClick = onLayerClick,
         )
-        // Right: Audio
         WheelButton(
             icon = Icons.Default.MusicNote,
             label = "Audio",
@@ -476,30 +485,33 @@ private fun ZenkaiRadialMediaWheel(
                 .padding(end = 6.dp),
             onClick = onAudioClick,
         )
-        // Bottom: Ratio
         WheelButton(
-            icon = Icons.Default.AspectRatio,
-            label = "Ratio",
+            icon = Icons.Default.BookmarkAdd,
+            label = "Marker",
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 6.dp),
-            onClick = onRatioClick,
+            onClick = onMarkerClick,
         )
-        // Center Crimson Hub: Play / Pause
+        // Center Crimson Hub: Quick Split (when clips exist) or Quick Add
         Box(
             modifier = Modifier
                 .size(54.dp)
                 .clip(CircleShape)
-                .background(ZenkaiAccent)
-                .border(2.dp, ZenkaiBg, CircleShape)
-                .clickable(onClick = onPlayPauseClick),
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color(0xFFE53935), Color(0xFFB71C1C)),
+                    ),
+                )
+                .border(2.dp, Color(0xFF121215), CircleShape)
+                .clickable(onClick = onCenterHubClick),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                contentDescription = if (isPlaying) "Pause" else "Play",
+                imageVector = if (hasClips) Icons.Default.ContentCut else Icons.Default.VideoLibrary,
+                contentDescription = if (hasClips) "Quick Split" else "Add Media",
                 tint = Color.White,
-                modifier = Modifier.size(28.dp),
+                modifier = Modifier.size(24.dp),
             )
         }
     }
@@ -628,7 +640,7 @@ private fun RailIconButton(
             imageVector = icon,
             contentDescription = label,
             tint = if (enabled) tint else Color(0xFF52525B),
-            modifier = Modifier.size(19.dp),
+            modifier = Modifier.size(20.dp),
         )
     }
 }
