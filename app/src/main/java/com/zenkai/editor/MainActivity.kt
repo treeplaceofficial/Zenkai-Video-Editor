@@ -116,6 +116,8 @@ class MainActivity : ComponentActivity() {
                         },
                         onSetClipSpeed = viewModel::setSelectedClipSpeed,
                         onSetClipVolume = viewModel::setSelectedClipVolume,
+                        onSetClipAudioFades = viewModel::setSelectedClipAudioFades,
+                        onSetClipTransition = viewModel::setSelectedClipTransition,
                         onSetClipTransform = viewModel::setSelectedClipTransform,
                         onSetClipColorGrade = viewModel::setSelectedClipColorGrade,
                         onSetAspectRatio = viewModel::setAspectRatio,

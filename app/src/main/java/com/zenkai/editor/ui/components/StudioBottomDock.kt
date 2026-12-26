@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.AutoAwesomeMotion
 import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ColorLens
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.CropRotate
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Flip
+import androidx.compose.material.icons.filled.FormatColorFill
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Speed
@@ -71,6 +73,7 @@ import com.zenkai.editor.core.timeline.ColorGrade
 import com.zenkai.editor.core.timeline.ColorPreset
 import com.zenkai.editor.core.timeline.TimelineClip
 import com.zenkai.editor.core.timeline.Transform2D
+import com.zenkai.editor.core.timeline.TransitionType
 import com.zenkai.editor.ui.theme.ZenkaiAccent
 import com.zenkai.editor.ui.theme.ZenkaiBorder
 import com.zenkai.editor.ui.theme.ZenkaiSurface
@@ -82,15 +85,17 @@ enum class StudioInspectorTab {
     VOLUME,
     ADJUST,
     TRANSFORM,
+    TRANSITION,
     BLUR_MASK,
     ADD_TEXT,
+    CANVAS,
     RATIO,
 }
 
 /**
- * Strictly single-row Contextual Bottom Toolbar (64-72 dp, minimum 48x48 dp touch targets).
- * - Nothing selected: Media, Edit, Layer, Audio, Text, Ratio
- * - Clip selected: Back, Split, Speed, Transform, Volume, Blur/Mask, Adjust, Duplicate, Delete
+ * KineMaster + CapCut contextual bottom icon dock.
+ * - Idle: Media, Layer, Audio, Text, Canvas, Ratio, Edit
+ * - Selected Clip: Back, Split, Speed, Transition, Volume/Fade, Adjust, Transform, Duplicate, Delete
  */
 @Composable
 fun StudioBottomDock(
@@ -120,7 +125,6 @@ fun StudioBottomDock(
     ) {
         if (selectedClip == null) {
             DockActionItem(Icons.Default.VideoLibrary, "Media", false, onClick = onImportVideo)
-            DockActionItem(Icons.Default.ContentCut, "Edit", false, onClick = onSelectPlayheadClip)
             DockActionItem(
                 Icons.Default.Layers,
                 "Layer",
@@ -133,10 +137,16 @@ fun StudioBottomDock(
                 activeInspector == StudioInspectorTab.ADD_TEXT,
             ) { onOpenInspector(StudioInspectorTab.ADD_TEXT) }
             DockActionItem(
+                Icons.Default.FormatColorFill,
+                "Canvas",
+                activeInspector == StudioInspectorTab.CANVAS,
+            ) { onOpenInspector(StudioInspectorTab.CANVAS) }
+            DockActionItem(
                 Icons.Default.AspectRatio,
                 "Ratio",
                 activeInspector == StudioInspectorTab.RATIO,
             ) { onOpenInspector(StudioInspectorTab.RATIO) }
+            DockActionItem(Icons.Default.ContentCut, "Edit", false, onClick = onSelectPlayheadClip)
         } else {
             Box(
                 modifier = Modifier
@@ -160,25 +170,30 @@ fun StudioBottomDock(
                     activeInspector == StudioInspectorTab.SPEED,
                 ) { onOpenInspector(StudioInspectorTab.SPEED) }
                 DockActionItem(
-                    Icons.Default.CropRotate,
-                    "Transform",
-                    activeInspector == StudioInspectorTab.TRANSFORM,
-                ) { onOpenInspector(StudioInspectorTab.TRANSFORM) }
+                    Icons.Default.AutoAwesomeMotion,
+                    "Transition",
+                    activeInspector == StudioInspectorTab.TRANSITION,
+                ) { onOpenInspector(StudioInspectorTab.TRANSITION) }
                 DockActionItem(
                     if (selectedClip.isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                     "Volume",
                     activeInspector == StudioInspectorTab.VOLUME,
                 ) { onOpenInspector(StudioInspectorTab.VOLUME) }
                 DockActionItem(
-                    Icons.Default.BlurOn,
-                    "Blur/Mask",
-                    activeInspector == StudioInspectorTab.BLUR_MASK,
-                ) { onOpenInspector(StudioInspectorTab.BLUR_MASK) }
-                DockActionItem(
                     Icons.Default.ColorLens,
-                    "Adjust",
+                    "Filters",
                     activeInspector == StudioInspectorTab.ADJUST,
                 ) { onOpenInspector(StudioInspectorTab.ADJUST) }
+                DockActionItem(
+                    Icons.Default.CropRotate,
+                    "Transform",
+                    activeInspector == StudioInspectorTab.TRANSFORM,
+                ) { onOpenInspector(StudioInspectorTab.TRANSFORM) }
+                DockActionItem(
+                    Icons.Default.BlurOn,
+                    "Blur",
+                    activeInspector == StudioInspectorTab.BLUR_MASK,
+                ) { onOpenInspector(StudioInspectorTab.BLUR_MASK) }
             }
             DockActionItem(Icons.Default.ContentCopy, "Duplicate", false, onClick = onDuplicate)
             DockActionItem(Icons.Default.Delete, "Delete", false, tint = ZenkaiAccent) {
@@ -222,20 +237,24 @@ private fun DockActionItem(
 }
 
 /**
- * Inline Bottom Sheet inspector panel over the lower zone (keeps preview visible above).
+ * Inline Bottom Sheet / Right-Panel Inspector for KineMaster + CapCut tools.
  */
 @Composable
 fun StudioInlineInspector(
     tab: StudioInspectorTab,
     selectedClip: TimelineClip?,
     currentAspectRatio: AspectRatioPreset,
+    currentCanvasBgArgb: Long,
     onClose: () -> Unit,
     onApplySpeed: (Double) -> Unit,
     onApplyVolume: (Float, Boolean) -> Unit,
+    onApplyAudioFades: (Long, Long) -> Unit,
+    onApplyTransition: (TransitionType, Long) -> Unit,
     onApplyColorGrade: (ColorGrade) -> Unit,
     onApplyTransform: (Transform2D) -> Unit,
     onAddText: (String, Long, Long) -> Unit,
     onSelectAspectRatio: (AspectRatioPreset) -> Unit,
+    onSelectCanvasBg: (Long) -> Unit,
 ) {
     if (tab == StudioInspectorTab.NONE) return
 
@@ -244,7 +263,7 @@ fun StudioInlineInspector(
             .fillMaxWidth()
             .background(ZenkaiSurface)
             .border(0.5.dp, ZenkaiBorder)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
@@ -255,19 +274,21 @@ fun StudioInlineInspector(
             Text(
                 text = when (tab) {
                     StudioInspectorTab.SPEED -> "SPEED"
-                    StudioInspectorTab.VOLUME -> "AUDIO VOLUME"
+                    StudioInspectorTab.VOLUME -> "VOLUME & AUDIO FADE"
                     StudioInspectorTab.ADJUST -> "FILTERS & ADJUST"
-                    StudioInspectorTab.TRANSFORM -> "CROP / TRANSFORM"
+                    StudioInspectorTab.TRANSFORM -> "ROTATE / MIRROR / SCALE"
+                    StudioInspectorTab.TRANSITION -> "CAPCUT TRANSITIONS"
                     StudioInspectorTab.BLUR_MASK -> "BLUR / PRIVACY MASK"
-                    StudioInspectorTab.ADD_TEXT -> "ADD TEXT / LAYER"
-                    StudioInspectorTab.RATIO -> "CANVAS RATIO"
+                    StudioInspectorTab.ADD_TEXT -> "TEXT & OVERLAY LAYER"
+                    StudioInspectorTab.CANVAS -> "CANVAS BACKGROUND"
+                    StudioInspectorTab.RATIO -> "ASPECT RATIO"
                     StudioInspectorTab.NONE -> ""
                 },
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
             )
-            IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
+            IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.Default.Check, contentDescription = "Done", tint = ZenkaiAccent)
             }
         }
@@ -296,9 +317,9 @@ fun StudioInlineInspector(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    IconButton(onClick = { onApplyVolume(vol, !clip.isMuted) }, modifier = Modifier.size(48.dp)) {
+                    IconButton(onClick = { onApplyVolume(vol, !clip.isMuted) }, modifier = Modifier.size(44.dp)) {
                         Icon(
                             imageVector = if (clip.isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                             contentDescription = "Mute",
@@ -314,6 +335,35 @@ fun StudioInlineInspector(
                         modifier = Modifier.weight(1f),
                     )
                     Text("${(vol * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
+                }
+                CompactSliderRow("Fade In", clip.fadeInMs / 1000f, 0f..3f) { sec ->
+                    onApplyAudioFades((sec * 1000f).toLong(), clip.fadeOutMs)
+                }
+                CompactSliderRow("Fade Out", clip.fadeOutMs / 1000f, 0f..3f) { sec ->
+                    onApplyAudioFades(clip.fadeInMs, (sec * 1000f).toLong())
+                }
+            }
+
+            StudioInspectorTab.TRANSITION -> {
+                val clip = selectedClip ?: return
+                var durSec by remember(clip.id, clip.transitionDurationMs) {
+                    mutableFloatStateOf(clip.transitionDurationMs / 1000f)
+                }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    TransitionType.entries.forEach { t ->
+                        FilterChip(
+                            selected = clip.transitionIn == t,
+                            onClick = { onApplyTransition(t, (durSec * 1000f).toLong()) },
+                            label = { Text(t.label) },
+                        )
+                    }
+                }
+                CompactSliderRow("Duration", durSec, 0.2f..1.5f) { sec ->
+                    durSec = sec
+                    onApplyTransition(clip.transitionIn, (sec * 1000f).toLong())
                 }
             }
 
@@ -386,7 +436,7 @@ fun StudioInlineInspector(
 
             StudioInspectorTab.BLUR_MASK -> {
                 Text(
-                    text = "Privacy Blur / Pixelate mask is scheduled for v0.5.3. Your clip and timeline state remain untouched.",
+                    text = "Privacy Blur / Pixelate mask is queued for the next GPU shader pass. All edits remain safe.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -448,6 +498,35 @@ fun StudioInlineInspector(
                                     )
                                     .clickable { colorArgb = argb },
                             )
+                        }
+                    }
+                }
+            }
+
+            StudioInspectorTab.CANVAS -> {
+                val swatches = listOf(
+                    0xFF000000L to "Black",
+                    0xFF18181BL to "Charcoal",
+                    0xFFFFFFFFL to "White",
+                    0xFF2C1212L to "Zenkai",
+                    0xFF0F172AL to "Navy",
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    swatches.forEach { (argb, label) ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(argb.toInt()))
+                                    .border(
+                                        width = if (currentCanvasBgArgb == argb) 2.5.dp else 1.dp,
+                                        color = if (currentCanvasBgArgb == argb) ZenkaiAccent else ZenkaiBorder,
+                                        shape = CircleShape,
+                                    )
+                                    .clickable { onSelectCanvasBg(argb) },
+                            )
+                            Text(label, fontSize = 9.sp, color = Color(0xFFA1A1AA))
                         }
                     }
                 }

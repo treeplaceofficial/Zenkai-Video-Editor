@@ -215,17 +215,46 @@ fun ProjectsHubScreen(
                     }
                 }
             } else {
-                Text(
-                    text = "Recent Projects (${uiState.projects.size})",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Color(0xFFD4D4D8),
-                )
+                var sortMode by remember { mutableStateOf(0) } // 0=Date Modified, 1=Name, 2=Duration
+                val sortLabel = when (sortMode) {
+                    1 -> "Name ∨"
+                    2 -> "Duration ∨"
+                    else -> "Date Modified ∨"
+                }
+                val sortedProjects = remember(uiState.projects, sortMode) {
+                    when (sortMode) {
+                        1 -> uiState.projects.sortedBy { it.name.lowercase() }
+                        2 -> uiState.projects.sortedByDescending { it.durationMs }
+                        else -> uiState.projects.sortedByDescending { it.updatedAtEpochMs }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = sortLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { sortMode = (sortMode + 1) % 3 }
+                            .padding(vertical = 4.dp, horizontal = 4.dp),
+                    )
+                    Text(
+                        text = "${uiState.projects.size} project(s)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFFA1A1AA),
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    items(uiState.projects, key = { it.id }) { summary ->
+                    items(sortedProjects, key = { it.id }) { summary ->
                         ProjectRow(
                             summary = summary,
                             onClick = { onOpenProject(summary.id) },

@@ -71,6 +71,7 @@ import com.zenkai.editor.core.render.ExportConfig
 import com.zenkai.editor.core.render.ExportStatus
 import com.zenkai.editor.core.timeline.ColorGrade
 import com.zenkai.editor.core.timeline.Transform2D
+import com.zenkai.editor.core.timeline.TransitionType
 import com.zenkai.editor.ui.components.KineMasterLandscapeStudio
 import com.zenkai.editor.ui.components.StudioBottomDock
 import com.zenkai.editor.ui.components.StudioInlineInspector
@@ -114,6 +115,8 @@ fun EditorStudioScreen(
     onTrimClipEnd: (String, Long) -> Unit,
     onSetClipSpeed: (Double) -> Unit,
     onSetClipVolume: (Float, Boolean) -> Unit,
+    onSetClipAudioFades: (Long, Long) -> Unit,
+    onSetClipTransition: (TransitionType, Long) -> Unit,
     onSetClipTransform: (Transform2D) -> Unit,
     onSetClipColorGrade: (ColorGrade) -> Unit,
     onSetAspectRatio: (AspectRatioPreset) -> Unit,
@@ -142,6 +145,15 @@ fun EditorStudioScreen(
     val selectedClip = uiState.selectedClipId?.let { project.timeline.findClip(it)?.second }
     val activeVideoClip = previewState.activeClipId?.let { project.timeline.findClip(it)?.second }
     val activeTextOverlays = project.timeline.activeTextClipsAt(previewState.positionMs)
+
+    val openTransitionForClip: (String) -> Unit = { clipId ->
+        onSelectClip(clipId)
+        onSetActiveInspector(StudioInspectorTab.TRANSITION)
+    }
+
+    val selectCanvasBg: (Long) -> Unit = { argb ->
+        onUpdateProjectSettings(project.settings.copy(canvasBackgroundArgb = argb))
+    }
 
     // Fullscreen Preview Overlay
     if (uiState.isFullscreenPreview) {
@@ -220,24 +232,29 @@ fun EditorStudioScreen(
                 onZoomChange = onSetTimelineZoom,
                 onUndo = onUndo,
                 onRedo = onRedo,
+                onAddMarker = onAddMarker,
                 onExportClick = { showExportDialog = true },
                 onImportVideoClick = onImportVideoClick,
                 onImportAudioClick = onImportAudioClick,
-                onSelectPlayheadClip = onSelectPlayheadClip,
                 onTogglePlayPause = onTogglePlayPause,
                 onSeek = onSeek,
                 onSelectClip = onSelectClip,
+                onTransitionClick = openTransitionForClip,
                 onSplitClip = onSplitClip,
+                onDuplicateClip = onDuplicateClip,
                 onDeleteClip = { onDeleteClip(true) },
                 onTrimClipStart = onTrimClipStart,
                 onTrimClipEnd = onTrimClipEnd,
                 onOpenInspector = onSetActiveInspector,
                 onApplySpeed = onSetClipSpeed,
                 onApplyVolume = onSetClipVolume,
+                onApplyAudioFades = onSetClipAudioFades,
+                onApplyTransition = onSetClipTransition,
                 onApplyColorGrade = onSetClipColorGrade,
                 onApplyTransform = onSetClipTransform,
                 onAddText = onAddTextOverlay,
                 onSelectAspectRatio = onSetAspectRatio,
+                onSelectCanvasBg = selectCanvasBg,
                 modifier = Modifier.padding(padding),
             )
         }
@@ -455,6 +472,7 @@ fun EditorStudioScreen(
                     onZoomChange = onSetTimelineZoom,
                     onSeek = onSeek,
                     onSelectClip = onSelectClip,
+                    onTransitionClick = openTransitionForClip,
                     onTrimClipStart = onTrimClipStart,
                     onTrimClipEnd = onTrimClipEnd,
                     onAddVideoClick = onImportVideoClick,
@@ -468,13 +486,17 @@ fun EditorStudioScreen(
                     tab = uiState.activeInspector,
                     selectedClip = selectedClip,
                     currentAspectRatio = project.settings.aspectRatio,
+                    currentCanvasBgArgb = project.settings.canvasBackgroundArgb,
                     onClose = { onSetActiveInspector(StudioInspectorTab.NONE) },
                     onApplySpeed = onSetClipSpeed,
                     onApplyVolume = onSetClipVolume,
+                    onApplyAudioFades = onSetClipAudioFades,
+                    onApplyTransition = onSetClipTransition,
                     onApplyColorGrade = onSetClipColorGrade,
                     onApplyTransform = onSetClipTransform,
                     onAddText = onAddTextOverlay,
                     onSelectAspectRatio = onSetAspectRatio,
+                    onSelectCanvasBg = selectCanvasBg,
                 )
 
                 // 5. Strictly Single-Row Contextual Bottom Toolbar

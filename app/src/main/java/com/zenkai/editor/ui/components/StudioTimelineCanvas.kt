@@ -96,6 +96,7 @@ fun StudioTimelineCanvas(
     onZoomChange: (Float) -> Unit = {},
     onSeek: (Long) -> Unit,
     onSelectClip: (String?) -> Unit,
+    onTransitionClick: (String) -> Unit = {},
     onTrimClipStart: (String, Long) -> Unit,
     onTrimClipEnd: (String, Long) -> Unit,
     onAddVideoClick: () -> Unit,
@@ -180,6 +181,7 @@ fun StudioTimelineCanvas(
                                 clipFilmstrips = clipFilmstrips,
                                 showTrailingAddButton = idx == 0,
                                 onSelectClip = onSelectClip,
+                                onTransitionClick = onTransitionClick,
                                 onTrimStart = onTrimClipStart,
                                 onTrimEnd = onTrimClipEnd,
                                 onAddVideoClick = onAddVideoClick,
@@ -342,6 +344,7 @@ private fun VideoTrackLane(
     clipFilmstrips: Map<String, List<Bitmap>>,
     showTrailingAddButton: Boolean,
     onSelectClip: (String?) -> Unit,
+    onTransitionClick: (String) -> Unit,
     onTrimStart: (String, Long) -> Unit,
     onTrimEnd: (String, Long) -> Unit,
     onAddVideoClick: () -> Unit,
@@ -370,6 +373,31 @@ private fun VideoTrackLane(
                 onTrimStartDelta = { deltaMs -> onTrimStart(clip.id, deltaMs) },
                 onTrimEndDelta = { deltaMs -> onTrimEnd(clip.id, deltaMs) },
             )
+        }
+
+        // CapCut-style tappable transition square between adjacent clips
+        track.clips.forEachIndexed { index, clip ->
+            if (index > 0) {
+                val cutDp = ((clip.timelineStartMs / 1000f) * dpPerSecond).dp - 11.dp
+                val hasTransition = clip.transitionIn != com.zenkai.editor.core.timeline.TransitionType.NONE
+                Box(
+                    modifier = Modifier
+                        .offset(x = cutDp.coerceAtLeast(0.dp), y = (laneHeight - 22.dp) / 2)
+                        .size(22.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(if (hasTransition) ZenkaiAccent else Color.White)
+                        .border(1.dp, Color(0xFF0A0A0C), RoundedCornerShape(5.dp))
+                        .clickable { onTransitionClick(clip.id) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (hasTransition) "✦" else "⇄",
+                        color = if (hasTransition) Color.White else Color(0xFF0A0A0C),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
         }
 
         if (showTrailingAddButton) {

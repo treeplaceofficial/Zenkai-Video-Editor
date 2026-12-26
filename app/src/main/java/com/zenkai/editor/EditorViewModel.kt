@@ -253,6 +253,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     StudioInspectorTab.VOLUME,
                     StudioInspectorTab.ADJUST,
                     StudioInspectorTab.TRANSFORM,
+                    StudioInspectorTab.TRANSITION,
                     StudioInspectorTab.BLUR_MASK,
                 )
             ) {
