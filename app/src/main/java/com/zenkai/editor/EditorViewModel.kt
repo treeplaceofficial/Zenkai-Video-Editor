@@ -252,16 +252,47 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setAspectRatio(aspectRatio: AspectRatioPreset) {
         val current = _uiState.value.activeProject ?: return
-        val updated = current.copy(
-            settings = current.settings.copy(
+        updateProjectSettings(
+            current.settings.copy(
                 width = aspectRatio.width,
                 height = aspectRatio.height,
                 aspectRatio = aspectRatio,
             ),
+        )
+    }
+
+    fun updateProjectSettings(newSettings: ProjectSettings) {
+        val current = _uiState.value.activeProject ?: return
+        val updated = current.copy(
+            settings = newSettings,
+            timeline = current.timeline.copy(frameRate = newSettings.frameRate),
             updatedAtEpochMs = System.currentTimeMillis(),
         )
         commitEdit(updated, reloadPreview = false)
-        _uiState.update { it.copy(statusMessage = "Canvas ratio set to ${aspectRatio.label}") }
+    }
+
+    fun setSelectedClipTransition(
+        transition: com.zenkai.editor.core.timeline.TransitionType,
+        durationMs: Long = 500L,
+    ) {
+        val current = _uiState.value.activeProject ?: return
+        val clipId = _uiState.value.selectedClipId ?: return
+        val updatedTimeline = TimelineEngine.setClipTransition(current.timeline, clipId, transition, durationMs)
+        commitEdit(
+            current.copy(timeline = updatedTimeline, updatedAtEpochMs = System.currentTimeMillis()),
+            reloadPreview = false,
+        )
+        _uiState.update { it.copy(statusMessage = "Transition: ${transition.label}") }
+    }
+
+    fun setSelectedClipAudioFades(fadeInMs: Long, fadeOutMs: Long) {
+        val current = _uiState.value.activeProject ?: return
+        val clipId = _uiState.value.selectedClipId ?: return
+        val updatedTimeline = TimelineEngine.setClipAudioFades(current.timeline, clipId, fadeInMs, fadeOutMs)
+        commitEdit(
+            current.copy(timeline = updatedTimeline, updatedAtEpochMs = System.currentTimeMillis()),
+            reloadPreview = false,
+        )
     }
 
     fun duplicateSelectedClip() {

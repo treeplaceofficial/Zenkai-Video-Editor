@@ -109,6 +109,7 @@ fun KineMasterLandscapeStudio(
     isTimelineExpanded: Boolean,
     orientationMode: StudioOrientationMode,
     onBack: () -> Unit,
+    onOpenSettings: () -> Unit,
     onToggleOrientation: () -> Unit,
     onToggleExpandTimeline: () -> Unit,
     onZoomChange: (Float) -> Unit,
@@ -170,16 +171,11 @@ fun KineMasterLandscapeStudio(
                     tint = Color(0xFFD4D4D8),
                     onClick = onToggleOrientation,
                 )
-                val nextQuality = when (previewState.qualityMode) {
-                    PreviewQualityMode.AUTO -> PreviewQualityMode.SMOOTH
-                    PreviewQualityMode.SMOOTH -> PreviewQualityMode.SHARP
-                    PreviewQualityMode.SHARP -> PreviewQualityMode.AUTO
-                }
                 RailIconButton(
                     icon = Icons.Default.Tune,
-                    label = previewState.qualityMode.name,
-                    tint = ZenkaiAccent,
-                    onClick = { onQualityModeChange(nextQuality) },
+                    label = "Studio Settings",
+                    tint = Color(0xFFD4D4D8),
+                    onClick = onOpenSettings,
                 )
             }
 
@@ -198,7 +194,7 @@ fun KineMasterLandscapeStudio(
                     modifier = Modifier
                         .fillMaxHeight()
                         .aspectRatio(ratio, matchHeightConstraintsFirst = true)
-                        .background(Color(0xFF050506)),
+                        .background(Color(project.settings.canvasBackgroundArgb.toInt())),
                     contentAlignment = Alignment.Center,
                 ) {
                     AndroidView(

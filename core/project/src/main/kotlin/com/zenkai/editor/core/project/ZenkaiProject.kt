@@ -14,6 +14,7 @@ enum class AspectRatioPreset(val label: String, val ratio: Float, val width: Int
     RATIO_9_16("9:16", 9f / 16f, 1080, 1920),
     RATIO_1_1("1:1", 1f, 1080, 1080),
     RATIO_4_5("4:5", 4f / 5f, 1080, 1350),
+    RATIO_21_9("21:9", 21f / 9f, 2520, 1080),
 }
 
 @Serializable
@@ -24,6 +25,11 @@ data class ProjectSettings(
     val audioSampleRateHz: Int = 48_000,
     val audioChannels: Int = 2,
     val aspectRatio: AspectRatioPreset = AspectRatioPreset.RATIO_16_9,
+    val canvasBackgroundArgb: Long = 0xFF000000L,
+    val defaultImageDurationMs: Long = 4_000L,
+    val snapEnabled: Boolean = true,
+    val masterAudioFadeInMs: Long = 0L,
+    val masterAudioFadeOutMs: Long = 0L,
 )
 
 @Serializable

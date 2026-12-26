@@ -68,13 +68,27 @@ data class ExportConfig(
     val resolution: ExportResolution = ExportResolution.FHD_1080P,
     val codec: ExportVideoCodec = ExportVideoCodec.H264,
     val frameRate: Int = 30,
+    val bitrateMbps: Int = 16,
+    val audioOnly: Boolean = false,
 ) {
     fun sanitizedFileName(): String {
+        val ext = if (audioOnly) ".m4a" else ".mp4"
         val base = outputName
             .trim()
             .replace(Regex("[^a-zA-Z0-9._\\- ]"), "_")
             .ifBlank { "Zenkai_Export" }
-        return if (base.endsWith(".mp4", ignoreCase = true)) base else "$base.mp4"
+            .removeSuffix(".mp4")
+            .removeSuffix(".MP4")
+            .removeSuffix(".m4a")
+            .removeSuffix(".M4A")
+        return "$base$ext"
+    }
+
+    fun estimatedSizeMb(durationMs: Long): Double {
+        if (durationMs <= 0L) return 0.0
+        val seconds = durationMs / 1000.0
+        val effectiveMbps = if (audioOnly) 0.192 else bitrateMbps.coerceIn(1, 300) + 0.192
+        return (effectiveMbps * seconds) / 8.0
     }
 }
 
@@ -168,8 +182,9 @@ class AndroidRenderEngine(private val context: Context) {
             }
 
             val editedItem = EditedMediaItem.Builder(mediaItem)
+                .setRemoveVideo(config.audioOnly)
                 .setRemoveAudio(clip.isMuted || clip.volume <= 0f || primaryVideoTrack?.isMuted == true)
-                .setEffects(effects)
+                .setEffects(if (config.audioOnly) Effects(audioProcessors, emptyList()) else effects)
                 .build()
             videoEditedItems += editedItem
         }
@@ -205,20 +220,34 @@ class AndroidRenderEngine(private val context: Context) {
         }
 
         val tempDir = File(context.cacheDir, "exports_in_progress").apply { mkdirs() }
-        val tempFile = File(tempDir, "export_${System.currentTimeMillis()}.mp4")
+        val ext = if (config.audioOnly) "m4a" else "mp4"
+        val tempFile = File(tempDir, "export_${System.currentTimeMillis()}.$ext")
         activeTempFile = tempFile
 
         val composition = Composition.Builder(sequences).build()
 
-        val transformer = Transformer.Builder(context.applicationContext)
-            .setVideoMimeType(config.codec.mimeType)
+        val encoderFactory = androidx.media3.transformer.DefaultEncoderFactory.Builder(context.applicationContext)
+            .setRequestedVideoEncoderSettings(
+                androidx.media3.transformer.VideoEncoderSettings.Builder()
+                    .setBitrate(config.bitrateMbps.coerceIn(2, 120) * 1_000_000)
+                    .build(),
+            )
+            .build()
+
+        val transformerBuilder = Transformer.Builder(context.applicationContext)
             .setAudioMimeType(MimeTypes.AUDIO_AAC)
+            .setEncoderFactory(encoderFactory)
+        if (!config.audioOnly) {
+            transformerBuilder.setVideoMimeType(config.codec.mimeType)
+        }
+
+        val transformer = transformerBuilder
             .addListener(
                 object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                         stopProgressPolling()
                         activeTransformer = null
-                        val verification = verifyExportFile(tempFile)
+                        val verification = verifyExportFile(tempFile, expectVideo = !config.audioOnly)
                         if (!verification.isValid) {
                             tempFile.delete()
                             onStatus(
@@ -228,7 +257,11 @@ class AndroidRenderEngine(private val context: Context) {
                             )
                             return
                         }
-                        val published = publishToMediaStore(tempFile, config.sanitizedFileName())
+                        val published = publishToMediaStore(
+                            sourceFile = tempFile,
+                            displayName = config.sanitizedFileName(),
+                            audioOnly = config.audioOnly,
+                        )
                         tempFile.delete()
                         if (published != null) {
                             onStatus(
@@ -302,8 +335,9 @@ class AndroidRenderEngine(private val context: Context) {
                     setSpan(StyleSpan(Typeface.BOLD), 0, length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
                     setSpan(RelativeSizeSpan(1.4f), 0, length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
+                val yAnchor = (-cfg.position.normalizedY).coerceIn(-0.9f, 0.9f)
                 val settings = StaticOverlaySettings.Builder()
-                    .setBackgroundFrameAnchor(cfg.offsetX.coerceIn(-0.9f, 0.9f), (-cfg.offsetY).coerceIn(-0.9f, 0.9f))
+                    .setBackgroundFrameAnchor(cfg.offsetX.coerceIn(-0.9f, 0.9f), yAnchor)
                     .build()
                 TextOverlay.createStaticTextOverlay(spannable, settings) as TextureOverlay
             }
@@ -337,9 +371,20 @@ class AndroidRenderEngine(private val context: Context) {
             ColorPreset.COOL -> {
                 list += RgbAdjustment.Builder().setRedScale(0.90f).setGreenScale(1.0f).setBlueScale(1.14f).build()
             }
+            ColorPreset.MOODY -> {
+                list += Brightness(-0.08f)
+                list += Contrast(0.26f)
+                list += HslAdjustment.Builder().adjustSaturation(-26f).build()
+            }
+            ColorPreset.MATTE -> {
+                list += Brightness(0.06f)
+                list += Contrast(-0.14f)
+                list += HslAdjustment.Builder().adjustSaturation(-12f).build()
+            }
         }
-        if (grade.brightness != 0f) {
-            list += Brightness(grade.brightness.coerceIn(-0.8f, 0.8f))
+        val combinedBrightness = (grade.brightness + grade.exposure * 0.55f).coerceIn(-0.8f, 0.8f)
+        if (combinedBrightness != 0f) {
+            list += Brightness(combinedBrightness)
         }
         if (grade.contrast != 0f) {
             list += Contrast(grade.contrast.coerceIn(-0.8f, 0.8f))
@@ -348,6 +393,12 @@ class AndroidRenderEngine(private val context: Context) {
             list += HslAdjustment.Builder()
                 .adjustSaturation((grade.saturation * 100f).coerceIn(-100f, 100f))
                 .build()
+        }
+        if (grade.warmth != 0f) {
+            val w = grade.warmth.coerceIn(-1f, 1f)
+            val redScale = (1f + w * 0.18f).coerceIn(0.7f, 1.3f)
+            val blueScale = (1f - w * 0.18f).coerceIn(0.7f, 1.3f)
+            list += RgbAdjustment.Builder().setRedScale(redScale).setBlueScale(blueScale).build()
         }
         return list
     }
@@ -383,7 +434,7 @@ class AndroidRenderEngine(private val context: Context) {
         progressRunnable = null
     }
 
-    private fun verifyExportFile(file: File): ExportVerification {
+    private fun verifyExportFile(file: File, expectVideo: Boolean = true): ExportVerification {
         if (!file.exists() || file.length() <= 0L) {
             return ExportVerification(
                 isValid = false,
@@ -431,28 +482,39 @@ class AndroidRenderEngine(private val context: Context) {
             runCatching { retriever.release() }
         }
 
-        val valid = hasVideo && durationMs > 0L
+        val valid = durationMs > 0L && (if (expectVideo) hasVideo else hasAudio)
         return ExportVerification(
             isValid = valid,
             durationMs = durationMs,
             hasVideoTrack = hasVideo,
             hasAudioTrack = hasAudio,
             fileSizeBytes = file.length(),
-            failureReason = if (valid) null else "Verified container missing valid video stream or duration.",
+            failureReason = if (valid) null else "Verified container missing expected stream or duration.",
         )
     }
 
-    private fun publishToMediaStore(sourceFile: File, displayName: String): Uri? {
+    private fun publishToMediaStore(sourceFile: File, displayName: String, audioOnly: Boolean = false): Uri? {
         val resolver = context.contentResolver
-        val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
-            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/Zenkai")
-                put(MediaStore.Video.Media.IS_PENDING, 1)
+        val (collection, values) = if (audioOnly) {
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI to ContentValues().apply {
+                put(MediaStore.Audio.Media.DISPLAY_NAME, displayName)
+                put(MediaStore.Audio.Media.MIME_TYPE, "audio/mp4")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Audio.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/Zenkai")
+                    put(MediaStore.Audio.Media.IS_PENDING, 1)
+                }
+            }
+        } else {
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI to ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/Zenkai")
+                    put(MediaStore.Video.Media.IS_PENDING, 1)
+                }
             }
         }
-        val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return null
+        val uri = resolver.insert(collection, values) ?: return null
         return try {
             resolver.openOutputStream(uri)?.use { out ->
                 FileInputStream(sourceFile).use { input ->
@@ -461,7 +523,7 @@ class AndroidRenderEngine(private val context: Context) {
             } ?: return null
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val ready = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
+                val ready = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
                 resolver.update(uri, ready, null, null)
             }
             uri

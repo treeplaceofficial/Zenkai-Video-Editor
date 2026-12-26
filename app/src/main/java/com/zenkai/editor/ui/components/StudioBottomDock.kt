@@ -308,6 +308,9 @@ fun StudioInlineInspector(
                         )
                     }
                 }
+                CompactSliderRow("Exposure", grade.exposure, -0.5f..0.5f) {
+                    onApplyColorGrade(grade.copy(exposure = it))
+                }
                 CompactSliderRow("Brightness", grade.brightness, -0.5f..0.5f) {
                     onApplyColorGrade(grade.copy(brightness = it))
                 }
@@ -316,6 +319,9 @@ fun StudioInlineInspector(
                 }
                 CompactSliderRow("Saturation", grade.saturation, -1f..1f) {
                     onApplyColorGrade(grade.copy(saturation = it))
+                }
+                CompactSliderRow("Warmth", grade.warmth, -1f..1f) {
+                    onApplyColorGrade(grade.copy(warmth = it))
                 }
             }
 

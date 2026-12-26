@@ -31,6 +31,23 @@ enum class ColorPreset {
     MONOCHROME,
     WARM,
     COOL,
+    MOODY,
+    MATTE,
+}
+
+@Serializable
+enum class TransitionType(val label: String) {
+    NONE("None"),
+    FADE_BLACK("Fade Black"),
+    CROSSFADE("Dissolve"),
+    ZOOM_IN("Zoom"),
+}
+
+@Serializable
+enum class TextPosition(val label: String, val normalizedY: Float) {
+    TOP("Top", -0.70f),
+    CENTER("Center", 0f),
+    BOTTOM("Bottom", 0.72f),
 }
 
 @Serializable
@@ -39,12 +56,16 @@ data class ColorGrade(
     val brightness: Float = 0f,   // -1.0 .. 1.0
     val contrast: Float = 0f,     // -1.0 .. 1.0
     val saturation: Float = 0f,   // -1.0 .. 1.0
+    val exposure: Float = 0f,     // -1.0 .. 1.0
+    val warmth: Float = 0f,       // -1.0 .. 1.0
 ) {
     val isIdentity: Boolean
         get() = preset == ColorPreset.NONE &&
             brightness == 0f &&
             contrast == 0f &&
-            saturation == 0f
+            saturation == 0f &&
+            exposure == 0f &&
+            warmth == 0f
 }
 
 @Serializable
@@ -53,8 +74,10 @@ data class TextOverlayConfig(
     val fontSizeSp: Float = 28f,
     val colorArgb: Long = 0xFFFFFFFFL,
     val backgroundColorArgb: Long = 0x80000000L,
-    val offsetX: Float = 0f, // -1.0 .. 1.0 (normalized)
-    val offsetY: Float = 0.72f, // -1.0 .. 1.0 (normalized, bottom-third default)
+    val showBackgroundPill: Boolean = true,
+    val position: TextPosition = TextPosition.BOTTOM,
+    val offsetX: Float = 0f,
+    val offsetY: Float = 0.72f,
 )
 
 @Serializable
@@ -116,6 +139,10 @@ data class TimelineClip(
     val speed: Double = 1.0,
     val volume: Float = 1.0f,
     val isMuted: Boolean = false,
+    val fadeInMs: Long = 0L,
+    val fadeOutMs: Long = 0L,
+    val transitionIn: TransitionType = TransitionType.NONE,
+    val transitionDurationMs: Long = 500L,
     val transform: Transform2D = Transform2D(),
     val colorGrade: ColorGrade = ColorGrade(),
     val textOverlay: TextOverlayConfig? = null,

@@ -74,17 +74,27 @@ class MainActivity : ComponentActivity() {
                         player = viewModel.previewEngine.player,
                         orientationMode = orientationMode,
                         onToggleOrientation = {
-                            orientationMode = when (orientationMode) {
+                            val next = when (orientationMode) {
                                 StudioOrientationMode.AUTO -> StudioOrientationMode.LANDSCAPE
                                 StudioOrientationMode.LANDSCAPE -> StudioOrientationMode.PORTRAIT
                                 StudioOrientationMode.PORTRAIT -> StudioOrientationMode.AUTO
                             }
-                            requestedOrientation = when (orientationMode) {
+                            orientationMode = next
+                            requestedOrientation = when (next) {
                                 StudioOrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                                 StudioOrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                                 StudioOrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                             }
                         },
+                        onSelectOrientation = { mode ->
+                            orientationMode = mode
+                            requestedOrientation = when (mode) {
+                                StudioOrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                                StudioOrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                StudioOrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                            }
+                        },
+                        onUpdateProjectSettings = viewModel::updateProjectSettings,
                         onBack = {
                             orientationMode = StudioOrientationMode.AUTO
                             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED

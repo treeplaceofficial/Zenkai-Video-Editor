@@ -309,6 +309,39 @@ object TimelineEngine {
         }
     }
 
+    fun setClipTransition(
+        timeline: Timeline,
+        clipId: String,
+        transition: TransitionType,
+        durationMs: Long = 500L,
+    ): Timeline {
+        val (track, clip) = timeline.findClip(clipId)
+            ?: throw IllegalArgumentException("Clip not found: $clipId")
+        require(!track.isLocked) { "Track is locked: ${track.id}" }
+        val clamped = durationMs.coerceIn(200L, (clip.timelineDurationMs / 2L).coerceAtLeast(200L))
+        return updateClip(timeline, track.id, clipId) {
+            it.copy(transitionIn = transition, transitionDurationMs = clamped)
+        }
+    }
+
+    fun setClipAudioFades(
+        timeline: Timeline,
+        clipId: String,
+        fadeInMs: Long,
+        fadeOutMs: Long,
+    ): Timeline {
+        val (track, clip) = timeline.findClip(clipId)
+            ?: throw IllegalArgumentException("Clip not found: $clipId")
+        require(!track.isLocked) { "Track is locked: ${track.id}" }
+        val maxFade = (clip.timelineDurationMs / 2L).coerceAtLeast(0L)
+        return updateClip(timeline, track.id, clipId) {
+            it.copy(
+                fadeInMs = fadeInMs.coerceIn(0L, maxFade),
+                fadeOutMs = fadeOutMs.coerceIn(0L, maxFade),
+            )
+        }
+    }
+
     fun addMarker(
         timeline: Timeline,
         timeMs: Long,

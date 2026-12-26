@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.UnfoldLess
@@ -73,25 +74,21 @@ import com.zenkai.editor.EditorUiState
 import com.zenkai.editor.core.preview.PreviewQualityMode
 import com.zenkai.editor.core.preview.PreviewState
 import com.zenkai.editor.core.project.AspectRatioPreset
+import com.zenkai.editor.core.project.ProjectSettings
 import com.zenkai.editor.core.project.ZenkaiProject
 import com.zenkai.editor.core.render.ExportConfig
-import com.zenkai.editor.core.render.ExportResolution
 import com.zenkai.editor.core.render.ExportStatus
-import com.zenkai.editor.core.render.ExportVideoCodec
 import com.zenkai.editor.core.timeline.ColorGrade
 import com.zenkai.editor.core.timeline.Transform2D
-import com.zenkai.editor.formatTimecode
 import com.zenkai.editor.ui.components.KineMasterLandscapeStudio
 import com.zenkai.editor.ui.components.StudioBottomDock
 import com.zenkai.editor.ui.components.StudioInlineInspector
 import com.zenkai.editor.ui.components.StudioInspectorTab
 import com.zenkai.editor.ui.components.StudioOrientationMode
 import com.zenkai.editor.ui.components.StudioTimelineCanvas
-import com.zenkai.editor.ui.theme.ZenkaiAccent
+import com.zenkai.editor.ui.components.ZenkaiProExportDialog
+import com.zenkai.editor.ui.components.ZenkaiProjectSettingsDialog
 import com.zenkai.editor.ui.theme.ZenkaiBg
-import com.zenkai.editor.ui.theme.ZenkaiSuccess
-import com.zenkai.editor.ui.theme.ZenkaiSurface
-import com.zenkai.editor.ui.theme.ZenkaiWarning
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -102,6 +99,8 @@ fun EditorStudioScreen(
     player: ExoPlayer,
     orientationMode: StudioOrientationMode,
     onToggleOrientation: () -> Unit,
+    onSelectOrientation: (StudioOrientationMode) -> Unit,
+    onUpdateProjectSettings: (ProjectSettings) -> Unit,
     onBack: () -> Unit,
     onImportVideoClick: () -> Unit,
     onImportAudioClick: () -> Unit,
@@ -130,6 +129,7 @@ fun EditorStudioScreen(
     onClearMessage: () -> Unit,
 ) {
     var showExportDialog by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
     var activeInspector by remember { mutableStateOf(StudioInspectorTab.NONE) }
     var dpPerSecond by remember { mutableFloatStateOf(52f) }
     var isTimelineExpanded by remember { mutableStateOf(false) }
@@ -178,6 +178,7 @@ fun EditorStudioScreen(
                 isTimelineExpanded = isTimelineExpanded,
                 orientationMode = orientationMode,
                 onBack = onBack,
+                onOpenSettings = { showSettingsDialog = true },
                 onToggleOrientation = onToggleOrientation,
                 onToggleExpandTimeline = { isTimelineExpanded = !isTimelineExpanded },
                 onZoomChange = { dpPerSecond = it },
@@ -217,7 +218,7 @@ fun EditorStudioScreen(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 CenterAlignedTopAppBar(
-                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = ZenkaiBg),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = ZenkaiBg),
                     navigationIcon = {
                         IconButton(onClick = onBack) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -235,10 +236,10 @@ fun EditorStudioScreen(
                         )
                     },
                     actions = {
-                        IconButton(onClick = onToggleOrientation) {
+                        IconButton(onClick = { showSettingsDialog = true }) {
                             Icon(
-                                imageVector = Icons.Default.ScreenRotation,
-                                contentDescription = "Rotate Studio",
+                                imageVector = androidx.compose.material.icons.Icons.Default.Settings,
+                                contentDescription = "Studio Settings",
                                 tint = Color(0xFFD4D4D8),
                             )
                         }
@@ -282,7 +283,7 @@ fun EditorStudioScreen(
                         modifier = Modifier
                             .fillMaxHeight()
                             .aspectRatio(ratio, matchHeightConstraintsFirst = true)
-                            .background(Color(0xFF050506)),
+                            .background(Color(project.settings.canvasBackgroundArgb.toInt())),
                         contentAlignment = Alignment.Center,
                     ) {
                         AndroidView(
@@ -465,9 +466,22 @@ fun EditorStudioScreen(
         }
     }
 
+    if (showSettingsDialog) {
+        ZenkaiProjectSettingsDialog(
+            settings = project.settings,
+            orientationMode = orientationMode,
+            previewQuality = previewState.qualityMode,
+            onDismiss = { showSettingsDialog = false },
+            onUpdateSettings = onUpdateProjectSettings,
+            onSelectOrientation = onSelectOrientation,
+            onSelectPreviewQuality = onQualityModeChange,
+        )
+    }
+
     if (showExportDialog) {
-        ExportStudioDialog(
+        ZenkaiProExportDialog(
             projectName = project.name,
+            projectDurationMs = project.timeline.durationMs,
             supports4k = uiState.deviceProfile?.supports4kExport == true,
             status = uiState.exportStatus,
             onDismiss = {
@@ -480,137 +494,4 @@ fun EditorStudioScreen(
             onCancelExport = onCancelExport,
         )
     }
-}
-
-@Composable
-private fun ExportStudioDialog(
-    projectName: String,
-    supports4k: Boolean,
-    status: ExportStatus,
-    onDismiss: () -> Unit,
-    onStartExport: (ExportConfig) -> Unit,
-    onCancelExport: () -> Unit,
-) {
-    var fileName by remember { mutableStateOf(projectName) }
-    var resolution by remember { mutableStateOf(ExportResolution.FHD_1080P) }
-    var codec by remember { mutableStateOf(ExportVideoCodec.H264) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = ZenkaiSurface,
-        title = { Text("Export Studio (Original Sources)") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                when (status) {
-                    ExportStatus.Idle -> {
-                        OutlinedTextField(
-                            value = fileName,
-                            onValueChange = { fileName = it },
-                            label = { Text("Output filename (.mp4)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Text("Resolution", style = MaterialTheme.typography.labelMedium)
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        ) {
-                            ExportResolution.entries.forEach { res ->
-                                FilterChip(
-                                    selected = resolution == res,
-                                    onClick = { resolution = res },
-                                    label = { Text(res.label) },
-                                )
-                            }
-                        }
-                        if (resolution == ExportResolution.UHD_4K && !supports4k) {
-                            Text(
-                                text = "Hardware 4K encoder was not detected on this device; export may fail or fall back.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = ZenkaiWarning,
-                            )
-                        }
-                        Text("Video Codec", style = MaterialTheme.typography.labelMedium)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ExportVideoCodec.entries.forEach { c ->
-                                FilterChip(
-                                    selected = codec == c,
-                                    onClick = { codec = c },
-                                    label = { Text(c.label) },
-                                )
-                            }
-                        }
-                    }
-
-                    is ExportStatus.Running -> {
-                        Text("Rendering from original sources… ${status.progressPercent}%")
-                        LinearProgressIndicator(
-                            progress = { status.progressPercent / 100f },
-                            color = ZenkaiAccent,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-
-                    is ExportStatus.Completed -> {
-                        Text(
-                            text = "Export Verified & Saved",
-                            color = ZenkaiSuccess,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = "File: Movies/Zenkai/${status.displayName}\nDuration: ${formatTimecode(status.verification.durationMs)}\nTracks: Video=${status.verification.hasVideoTrack}, Audio=${status.verification.hasAudioTrack}\nSize: ${status.verification.fileSizeBytes / 1024} KB",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-
-                    is ExportStatus.Failed -> {
-                        Text(
-                            text = "Export Failed",
-                            color = MaterialTheme.colorScheme.error,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(text = status.reason, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            when (status) {
-                ExportStatus.Idle -> {
-                    Button(
-                        onClick = {
-                            onStartExport(
-                                ExportConfig(
-                                    outputName = fileName,
-                                    resolution = resolution,
-                                    codec = codec,
-                                ),
-                            )
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = ZenkaiAccent),
-                    ) {
-                        Text("Start Export")
-                    }
-                }
-
-                is ExportStatus.Running -> {
-                    OutlinedButton(onClick = onCancelExport) { Text("Cancel Export") }
-                }
-
-                is ExportStatus.Completed, is ExportStatus.Failed -> {
-                    Button(
-                        onClick = onDismiss,
-                        colors = ButtonDefaults.buttonColors(containerColor = ZenkaiAccent),
-                    ) {
-                        Text("Done")
-                    }
-                }
-            }
-        },
-        dismissButton = {
-            if (status is ExportStatus.Idle) {
-                TextButton(onClick = onDismiss) { Text("Close") }
-            }
-        },
-    )
 }
