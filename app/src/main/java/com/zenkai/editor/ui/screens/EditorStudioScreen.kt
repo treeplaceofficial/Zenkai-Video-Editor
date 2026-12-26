@@ -129,6 +129,13 @@ fun EditorStudioScreen(
     onCancelExport: () -> Unit,
     onResetExport: () -> Unit,
     onClearMessage: () -> Unit,
+    hasMediaPermission: Boolean,
+    loadMediaThumbnail: suspend (com.zenkai.editor.core.ingest.LocalMediaItem) -> android.graphics.Bitmap?,
+    onRequestMediaPermission: () -> Unit,
+    onOpenSystemVideoPicker: () -> Unit,
+    onOpenSystemAudioPicker: () -> Unit,
+    onPickMediaUri: (android.net.Uri) -> Unit,
+    onCloseBrowser: () -> Unit,
 ) {
     var showExportDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
@@ -255,6 +262,13 @@ fun EditorStudioScreen(
                 onAddText = onAddTextOverlay,
                 onSelectAspectRatio = onSetAspectRatio,
                 onSelectCanvasBg = selectCanvasBg,
+                hasMediaPermission = hasMediaPermission,
+                loadMediaThumbnail = loadMediaThumbnail,
+                onRequestMediaPermission = onRequestMediaPermission,
+                onOpenSystemVideoPicker = onOpenSystemVideoPicker,
+                onOpenSystemAudioPicker = onOpenSystemAudioPicker,
+                onPickMediaUri = onPickMediaUri,
+                onCloseBrowser = onCloseBrowser,
                 modifier = Modifier.padding(padding),
             )
         }
@@ -319,7 +333,7 @@ fun EditorStudioScreen(
                     .fillMaxSize()
                     .padding(padding),
             ) {
-                // 1. Pure Preview Area (~40%) + Bottom-Right Fullscreen Button
+                // 1. Upper Area: In-App Media/Audio Browser OR Pure Preview Stage
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -327,6 +341,31 @@ fun EditorStudioScreen(
                         .background(Color.Black),
                     contentAlignment = Alignment.Center,
                 ) {
+                    when (uiState.activeBrowser) {
+                        com.zenkai.editor.ui.components.ActiveBrowserMode.MEDIA -> {
+                            com.zenkai.editor.ui.components.ZenkaiMediaBrowserPanel(
+                                items = uiState.localVisualMedia,
+                                hasPermission = hasMediaPermission,
+                                loadThumbnail = loadMediaThumbnail,
+                                onRequestPermission = onRequestMediaPermission,
+                                onOpenSystemPicker = onOpenSystemVideoPicker,
+                                onSelectItem = onPickMediaUri,
+                                onClose = onCloseBrowser,
+                            )
+                        }
+
+                        com.zenkai.editor.ui.components.ActiveBrowserMode.AUDIO -> {
+                            com.zenkai.editor.ui.components.ZenkaiAudioBrowserPanel(
+                                items = uiState.localAudioMedia,
+                                hasPermission = hasMediaPermission,
+                                onRequestPermission = onRequestMediaPermission,
+                                onOpenSystemPicker = onOpenSystemAudioPicker,
+                                onSelectAudio = onPickMediaUri,
+                                onClose = onCloseBrowser,
+                            )
+                        }
+
+                        com.zenkai.editor.ui.components.ActiveBrowserMode.NONE -> {
                     val ratio = project.settings.aspectRatio.ratio
                     val transform = activeVideoClip?.transform ?: Transform2D()
 
@@ -400,6 +439,8 @@ fun EditorStudioScreen(
                             contentDescription = "Fullscreen Preview",
                             tint = Color.White,
                         )
+                    }
+                        }
                     }
                 }
 

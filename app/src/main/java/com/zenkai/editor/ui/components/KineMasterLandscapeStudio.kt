@@ -139,9 +139,16 @@ fun KineMasterLandscapeStudio(
     onAddText: (String, Long, Long) -> Unit,
     onSelectAspectRatio: (AspectRatioPreset) -> Unit,
     onSelectCanvasBg: (Long) -> Unit,
+    hasMediaPermission: Boolean,
+    loadMediaThumbnail: suspend (com.zenkai.editor.core.ingest.LocalMediaItem) -> android.graphics.Bitmap?,
+    onRequestMediaPermission: () -> Unit,
+    onOpenSystemVideoPicker: () -> Unit,
+    onOpenSystemAudioPicker: () -> Unit,
+    onPickMediaUri: (android.net.Uri) -> Unit,
+    onCloseBrowser: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val topWeight = if (isTimelineExpanded) 0.28f else 0.56f
+    val topWeight = if (isTimelineExpanded) 0.28f else 0.58f
     val bottomWeight = 1f - topWeight
     val haptic = LocalHapticFeedback.current
 
@@ -150,29 +157,55 @@ fun KineMasterLandscapeStudio(
             .fillMaxSize()
             .background(ZenkaiBg),
     ) {
-        // UPPER STUDIO HALF
-        Row(
+        // UPPER STUDIO HALF: either KineMaster In-App Media/Audio Browser OR Preview + Radial Wheel
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(topWeight),
         ) {
-            // 1. Upper-Left Vertical Rail (exact KineMaster layout)
-            Column(
-                modifier = Modifier
-                    .width(50.dp)
-                    .fillMaxHeight()
-                    .background(Color(0xFF0E0E11))
-                    .verticalScroll(rememberScrollState())
-                    .padding(vertical = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceEvenly,
-            ) {
-                RailIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onClick = onBack)
-                RailIconButton(Icons.AutoMirrored.Filled.Undo, "Undo", enabled = uiState.canUndo, onClick = onUndo)
-                RailIconButton(Icons.AutoMirrored.Filled.Redo, "Redo", enabled = uiState.canRedo, onClick = onRedo)
-                RailIconButton(Icons.Default.BookmarkAdd, "Marker", onClick = onAddMarker)
-                RailIconButton(Icons.Default.Settings, "Settings", onClick = onOpenSettings)
-            }
+            when (uiState.activeBrowser) {
+                ActiveBrowserMode.MEDIA -> {
+                    ZenkaiMediaBrowserPanel(
+                        items = uiState.localVisualMedia,
+                        hasPermission = hasMediaPermission,
+                        loadThumbnail = loadMediaThumbnail,
+                        onRequestPermission = onRequestMediaPermission,
+                        onOpenSystemPicker = onOpenSystemVideoPicker,
+                        onSelectItem = onPickMediaUri,
+                        onClose = onCloseBrowser,
+                    )
+                }
+
+                ActiveBrowserMode.AUDIO -> {
+                    ZenkaiAudioBrowserPanel(
+                        items = uiState.localAudioMedia,
+                        hasPermission = hasMediaPermission,
+                        onRequestPermission = onRequestMediaPermission,
+                        onOpenSystemPicker = onOpenSystemAudioPicker,
+                        onSelectAudio = onPickMediaUri,
+                        onClose = onCloseBrowser,
+                    )
+                }
+
+                ActiveBrowserMode.NONE -> {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        // 1. Upper-Left Vertical Rail (exact KineMaster layout)
+                        Column(
+                            modifier = Modifier
+                                .width(50.dp)
+                                .fillMaxHeight()
+                                .background(Color(0xFF0E0E11))
+                                .verticalScroll(rememberScrollState())
+                                .padding(vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.SpaceEvenly,
+                        ) {
+                            RailIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onClick = onBack)
+                            RailIconButton(Icons.AutoMirrored.Filled.Undo, "Undo", enabled = uiState.canUndo, onClick = onUndo)
+                            RailIconButton(Icons.AutoMirrored.Filled.Redo, "Redo", enabled = uiState.canRedo, onClick = onRedo)
+                            RailIconButton(Icons.Default.BookmarkAdd, "Marker", onClick = onAddMarker)
+                            RailIconButton(Icons.Default.Settings, "Settings", onClick = onOpenSettings)
+                        }
 
             // 2. Center Maximum-Size Preview Canvas
             Box(
@@ -389,6 +422,9 @@ fun KineMasterLandscapeStudio(
                             )
                         }
                     }
+                }
+            }
+        }
                 }
             }
         }

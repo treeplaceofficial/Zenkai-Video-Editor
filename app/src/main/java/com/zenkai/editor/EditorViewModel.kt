@@ -41,6 +41,9 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
+import com.zenkai.editor.core.ingest.LocalMediaItem
+import com.zenkai.editor.core.ingest.LocalMediaLibrary
+import com.zenkai.editor.ui.components.ActiveBrowserMode
 import com.zenkai.editor.ui.components.StudioInspectorTab
 import com.zenkai.editor.ui.components.StudioOrientationMode
 
@@ -50,6 +53,9 @@ data class EditorUiState(
     val selectedClipId: String? = null,
     val clipFilmstrips: Map<String, List<Bitmap>> = emptyMap(),
     val activeInspector: StudioInspectorTab = StudioInspectorTab.NONE,
+    val activeBrowser: ActiveBrowserMode = ActiveBrowserMode.NONE,
+    val localVisualMedia: List<LocalMediaItem> = emptyList(),
+    val localAudioMedia: List<LocalMediaItem> = emptyList(),
     val timelineDpPerSecond: Float = 52f,
     val isTimelineExpanded: Boolean = false,
     val isFullscreenPreview: Boolean = false,
@@ -67,6 +73,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     private val repository = ProjectRepository(File(application.filesDir, "zenkai_projects"))
     private val importer = AndroidMediaImporter(application)
+    val mediaLibrary = LocalMediaLibrary(application)
     val previewEngine = TimelinePreviewEngine(application)
     private val renderEngine = AndroidRenderEngine(application)
 
@@ -269,6 +276,30 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { state ->
             val next = if (state.activeInspector == tab) StudioInspectorTab.NONE else tab
             state.copy(activeInspector = next)
+        }
+    }
+
+    fun openBrowser(mode: ActiveBrowserMode) {
+        _uiState.update {
+            it.copy(
+                activeBrowser = mode,
+                activeInspector = StudioInspectorTab.NONE,
+            )
+        }
+        if (mode != ActiveBrowserMode.NONE) {
+            refreshMediaLibrary()
+        }
+    }
+
+    fun closeBrowser() {
+        _uiState.update { it.copy(activeBrowser = ActiveBrowserMode.NONE) }
+    }
+
+    fun refreshMediaLibrary() {
+        viewModelScope.launch {
+            val visual = mediaLibrary.loadVisualMedia()
+            val audio = mediaLibrary.loadAudioMedia()
+            _uiState.update { it.copy(localVisualMedia = visual, localAudioMedia = audio) }
         }
     }
 
